@@ -14,7 +14,7 @@ import { kindOf } from '../lib/lightsMaterials';
 import JobberClientPicker from '../components/JobberClientPicker';
 import LightsEstimate from './LightsEstimate';
 import LightsBusiness, { QuoteMaterialsCard } from '../components/LightsBusiness';
-import { openCrewView, ensureCrewToken, getExtrasMeta, DRAFT_ID, putQuote, getQuote, deleteQuote, listQuotes, listCovers, getLocalQuote, setLightsOrg, cloudHas, warmQuotes, cloudSavedAt, patchQuoteMeta } from '../lib/lightsStore';
+import { openCrewView, ensureCrewToken, getExtrasMeta, DRAFT_ID, putQuote, getQuote, deleteQuote, listQuotes, cachedQuotes, listCovers, getLocalQuote, setLightsOrg, cloudHas, warmQuotes, cloudSavedAt, patchQuoteMeta } from '../lib/lightsStore';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { useAppStore } from '../store/AppStoreContext';
@@ -51,7 +51,7 @@ function StepHead({ title, sub }) {
 const runsOf = (angles, wire) => angles.flatMap((a) => (a.lines || []).map((l) => {
   const mount = l.mount || 'gutter';
   const w = l.color || wire;
-  return { ft: Number(l.feet) || 0, mount, wire: w, clip: mount === 'shingle' || mount === 'guard' ? 'black' : l.clip === 'black' ? 'black' : 'white' }; // shingle tabs always black; gutter clips white unless set black (black gutters)
+  return { ft: Number(l.feet) || 0, mount, wire: w, clip: l.clip === 'black' && mount !== 'shingle' && mount !== 'guard' ? 'black' : 'white' }; // O clips white; black Best Clip only on gutter lines set black // shingle tabs always black; gutter clips white unless set black (black gutters)
 }));
 
 // Zip (jump) lines measured in Measure: feet + color for zip cord.
@@ -214,8 +214,15 @@ export default function LightsQuoter() {
   const [view, setView] = useState(() => params.get('view') || (params.get('q') ? 'quote' : 'jobs'));
   const [editing, setEditing] = useState(() => !!params.get('q')); // Quotes tab: gallery vs one open quote
   const [wstep, setWstep] = useState(() => { const st = (params.get('q') && Math.min(14, Math.max(1, Number(params.get('step')) || 1))) || 1; return st === 8 ? 9 : st; }); // quote wizard step; a reload stays on it (?step=)
-  const goStep = (n) => { setWstep(n);
-    window.scrollTo({ top: 0, behavior: 'smooth' }); document.querySelector('main')?.scrollTo?.({ top: 0, behavior: 'smooth' }); };
+  // Each step remembers where you were scrolled: switching Plan ↔ Measure lands you back on the same spot.
+  const stepScroll = useRef({});
+  const goStep = (n) => {
+    const main = document.querySelector('main');
+    stepScroll.current[wstep] = main && main.scrollHeight > main.clientHeight ? main.scrollTop : window.scrollY;
+    setWstep(n);
+    const y = stepScroll.current[n] || 0;
+    requestAnimationFrame(() => requestAnimationFrame(() => { window.scrollTo({ top: y }); main?.scrollTo?.({ top: y }); }));
+  };
   const [angles, setAngles] = useState([EMPTY_SIDE]);
   const [previews, setPreviews] = useState([]); // finished show photos for the client
   const [quoted, setQuoted] = useState(''); // what Jude actually quoted / sold it for
@@ -278,7 +285,7 @@ export default function LightsQuoter() {
   const [extras, setExtras] = useState([]); // columns, railings, trees, bushes… [{ id, side, x, y, type, run, around, wraps, width, strands, label }] // { stepNumber: true } — confirmed steps (6 + 7 use matOk / linesOk so changes un-confirm)
   const [clientInfo, setClientInfo] = useState(null); // Jobber client picked from search
   const [loaded, setLoaded] = useState(false);
-  const [saved, setSaved] = useState([]);
+  const [saved, setSaved] = useState(() => cachedQuotes() || []); // last list on this device: shows at once, fresh one replaces it
   const [listOpen, setListOpen] = useState(false);
   const [flash, setFlash] = useState('');
   const [linking, setLinking] = useState(null);
@@ -289,6 +296,15 @@ export default function LightsQuoter() {
   const [confirmDel, setConfirmDel] = useState(null);
   const autosaveTimer = useRef(null);
   const [lastSaved, setLastSaved] = useState(null);
+  // Cloud save status, always on screen: 'saving' | 'saved' | 'failed'. A failed save retries every 10 s until it lands.
+  const [saveState, setSaveState] = useState('');
+  const [retryTick, setRetryTick] = useState(0);
+  useEffect(() => {
+    if (saveState !== 'saving' && saveState !== 'failed') return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn); // don't close the tab on unsaved work
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [saveState]);
 
   // A locked plan locks its materials too: no quantity or wire-color changes until it's unlocked.
   const matSet = planLocked ? () => {} : setMaterials;
@@ -393,6 +409,7 @@ export default function LightsQuoter() {
     clearTimeout(autosaveTimer.current);
     autosaveTimer.current = setTimeout(async () => {
       const now = new Date().toISOString();
+      setSaveState('saving');
       const id = client.trim() ? (savedId || (clientInfo ? `jobber-${clientInfo.id}` : `lq-${Date.now()}`)) : null;
       try {
         // Another device saved this quote since we loaded it? Don't overwrite it with our old copy —
@@ -414,13 +431,17 @@ export default function LightsQuoter() {
           setLastSaved(now);
           refreshList();
         }
+        setSaveState('saved');
       } catch (e) {
         console.error('[lights] save failed', e);
-        say(`Could not save to the cloud — ${e?.message || 'check your connection'}. Your work is kept on this device.`);
+        setSaveState('failed');
+        // Try again in 10 s (and every 10 s after) until the cloud has it.
+        lastSig.current = '';
+        setTimeout(() => setRetryTick((t) => t + 1), 10000);
       }
     }, 600);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, dealMeta, client, clientInfo, feet, strands, count, angles, previews, quoted, qStage, style, materials, matNotes, wire, power, powerPhoto, nightPhoto, disc, installDate, takedownDate, matOk, linesOk, stepsOk, extras, crewToken, presentToken, customColor, planLocked, savedId, addonMats, prices]);
+  }, [loaded, dealMeta, client, clientInfo, feet, strands, count, angles, previews, quoted, qStage, style, materials, matNotes, wire, power, powerPhoto, nightPhoto, disc, installDate, takedownDate, matOk, linesOk, stepsOk, extras, crewToken, presentToken, customColor, planLocked, savedId, addonMats, prices, retryTick]);
 
   useEffect(() => {
     localStorage.setItem(PRICES_KEY, JSON.stringify(prices));
@@ -478,15 +499,20 @@ export default function LightsQuoter() {
     setCrewCopied(url);
     setTimeout(() => setCrewCopied(false), 6000);
   };
-  const reset = () => { setDealMeta({}); setWstep(1); setClient(''); setFeet(EMPTY_FEET); setStrands(''); setCount(EMPTY_COUNT); setAngles([EMPTY_SIDE]); setSavedId(null); setClientInfo(null); setPreviews([]); setQuoted(''); setQStage(''); setMaterials({}); setMatNotes({}); setWire('white'); setPower(''); setPowerPhoto(''); setNightPhoto(''); setDisc({}); setInstallDate(''); setTakedownDate(''); setMatOk(''); setLinesOk(''); setStepsOk({}); setExtras([]); setCrewToken(''); setPresentToken(''); setCustomColor(''); setAddonMats({}); addonMatsRef.current = {}; };
+  const reset = () => { stepScroll.current = {}; setDealMeta({}); setWstep(1); setClient(''); setFeet(EMPTY_FEET); setStrands(''); setCount(EMPTY_COUNT); setAngles([EMPTY_SIDE]); setSavedId(null); setClientInfo(null); setPreviews([]); setQuoted(''); setQStage(''); setMaterials({}); setMatNotes({}); setWire('white'); setPower(''); setPowerPhoto(''); setNightPhoto(''); setDisc({}); setInstallDate(''); setTakedownDate(''); setMatOk(''); setLinesOk(''); setStepsOk({}); setExtras([]); setCrewToken(''); setPresentToken(''); setCustomColor(''); setAddonMats({}); addonMatsRef.current = {}; };
   const say = (msg) => { setFlash(msg); setTimeout(() => setFlash(''), 2500); };
 
-  const openQuote = async (id) => {
+  const [loadingQuote, setLoadingQuote] = useState(''); // client name while a quote downloads — the screen switches right away
+  const openQuote = async (id, name = '') => {
+    stepScroll.current = {}; // new quote: every step starts at the top
     setWstep(1);
-    const d = await getQuote(id);
-    // Opening isn't an edit: skip the autosave that loading would trigger (it re-saved
-    // quotes with recalculated totals just from being looked at).
-    if (d) { clearTimeout(autosaveTimer.current); skipFirstSave.current = true; apply({ ...d, savedId: id }); setListOpen(false); say(`Opened ${d.client}`); }
+    setLoadingQuote(name || 'quote');
+    try {
+      const d = await getQuote(id);
+      // Opening isn't an edit: skip the autosave that loading would trigger (it re-saved
+      // quotes with recalculated totals just from being looked at).
+      if (d) { clearTimeout(autosaveTimer.current); skipFirstSave.current = true; apply({ ...d, savedId: id }); setListOpen(false); say(`Opened ${d.client}`); }
+    } finally { setLoadingQuote(''); }
   };
   const removeQuote = async (id) => {
     // Deleting the quote that's open: clear the builder too, or autosave would
@@ -554,7 +580,7 @@ export default function LightsQuoter() {
       {view === 'estimate' && <LightsEstimate />}
       {view !== 'quote' && view !== 'estimate' && (
         <>
-          <LightsBusiness view={view} onNew={view === 'quotes' ? () => { reset(); setView('quote'); setEditing(true); } : null} onOpen={async (id, step) => { await openQuote(id); if (step) setWstep(step); setView('quote'); setEditing(true); }} />
+          <LightsBusiness view={view} onNew={view === 'quotes' ? () => { reset(); setView('quote'); setEditing(true); } : null} onOpen={(id, step, name) => { setView('quote'); setEditing(true); openQuote(id, name).then(() => { if (step) setWstep(step); }); }} />
         </>
       )}
 
@@ -915,14 +941,25 @@ export default function LightsQuoter() {
         </div>
       )}
 
-      {view === 'quote' && editing && (
+      {view === 'quote' && editing && loadingQuote && (
+        <div className="flex flex-col items-center gap-3 py-24 text-secondary">
+          <div className="w-8 h-8 border-4 border-brand-light border-t-brand rounded-full animate-spin" />
+          <p className="text-sm">Opening {loadingQuote}…</p>
+        </div>
+      )}
+      {view === 'quote' && editing && !loadingQuote && (
         <>
+      {saveState === 'failed' && (
+        <div className="sticky top-2 z-50 rounded-xl border-2 border-red-500 bg-red-950/95 px-4 py-3 text-sm font-semibold text-red-100 shadow-lg">
+          ⚠️ Not saved to the cloud yet — retrying every 10 seconds. Your work is safe on this device. Don't close this tab or open this quote on another device until this turns green.
+        </div>
+      )}
       <JobberClientPicker
         value={client}
         picked={clientInfo}
         onType={setClient}
         onPick={pickClient}
-        status={flash || (savedId && lastSaved ? '✓ Saved' : '')}
+        status={flash || (saveState === 'failed' ? '⚠️ NOT saved — retrying' : saveState === 'saving' ? 'Saving…' : savedId && lastSaved ? '✓ Saved to cloud' : '')}
         suggestionsTitle="Christmas lights requests in Jobber"
         suggestions={(() => {
           // Every lights request in Jobber (newest first), one per client; ones without a Hub quote yet on top.
@@ -1006,7 +1043,7 @@ export default function LightsQuoter() {
                         <button key={n} onClick={() => goStep(n)}
                           className={`flex-1 flex flex-col items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[10px] tracking-tight leading-none font-semibold cursor-pointer transition-colors ${wstep === n ? 'bg-surface-alt text-primary' : isOk(n) ? 'text-brand-text' : 'text-muted hover:text-primary'}`}>
                           {/* Locked plan → Plan shows a lock */}
-                          <span className={`w-5 h-5 shrink-0 rounded-full flex items-center justify-center text-[10px] font-bold ${planLocked && n === 3 ? 'bg-yellow-400 text-black' : isOk(n) ? 'bg-brand text-on-brand' : wstep === n ? 'bg-primary text-surface' : 'bg-surface-alt text-muted'}`}>{planLocked && n === 3 ? '🔒' : isOk(n) ? '✓' : ti + 1}</span>
+                          <span className={`w-5 h-5 shrink-0 rounded-full flex items-center justify-center text-[10px] font-bold ${planLocked && n === 7 ? 'bg-yellow-400 text-black' : isOk(n) ? 'bg-brand text-on-brand' : wstep === n ? 'bg-primary text-surface' : 'bg-surface-alt text-muted'}`}>{planLocked && n === 7 ? '🔒' : isOk(n) ? '✓' : ti + 1}</span>
                           <span className="whitespace-nowrap">{label}</span>
                         </button>
                       );
@@ -1025,7 +1062,7 @@ export default function LightsQuoter() {
       {/* 1 · Discovery */}
       {(() => {
         // Gutter vs shingle feet from the lines drawn on every side.
-        const mountFt = { gutter: 0, guard: 0, shingle: 0, magnet: 0 };
+        const mountFt = { gutter: 0, guard: 0, shingle: 0, magnet: 0, tab: 0 };
         angles.forEach((a) => (a.lines || []).forEach((l) => { mountFt[l.mount in mountFt ? l.mount : 'gutter'] += Number(l.feet) || 0; }));
         return (
           <>
@@ -1097,11 +1134,12 @@ export default function LightsQuoter() {
       </div>
       <div className={wstep === 3 ? 'space-y-5' : 'hidden'}>
       {/* Measure & rate, price per foot, total */}
-      {/* Lock the plan so a stray tap can't draw, move or delete lines */}
-      <div className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 ${planLocked ? 'border-yellow-500/40 bg-yellow-500/10' : 'border-border-default bg-card'}`}>
-        <p className="text-sm text-secondary">{planLocked ? <><b className="text-yellow-300">🔒 Plan locked</b> — lines and materials can't be changed.</> : <><b className="text-primary">🔓 Plan unlocked</b> — lock it when the lines are right.</>}</p>
-        <button onClick={() => setPlanLocked((v) => !v)} className={`shrink-0 px-3 py-1.5 rounded-lg text-sm font-semibold cursor-pointer ${planLocked ? 'bg-surface-alt text-primary hover:bg-surface' : 'bg-yellow-400 text-black hover:bg-yellow-300'}`}>{planLocked ? 'Unlock' : 'Lock plan'}</button>
-      </div>
+      {/* One lock now: the Materials step's lock also locks the plan (no separate plan lock) */}
+      {planLocked && (
+        <div className="rounded-xl border border-yellow-500/40 bg-yellow-500/10 px-4 py-3 text-sm text-secondary">
+          <b className="text-yellow-300">🔒 Locked</b> — lines can't be changed. Unlock it at the bottom of the Materials step.
+        </div>
+      )}
       <div id="step-5" className={`scroll-mt-32 ${planLocked ? 'pointer-events-none select-none' : ''}`}><LightsMeasurePhotos angles={angles} setAngles={planLocked ? () => {} : setAngles} onMove={planLocked ? () => {} : moveSide} onApply={(t) => setFeet({ easy: t.easy ? String(t.easy) : '', medium: t.medium ? String(t.medium) : '', hard: t.hard ? String(t.hard) : '' })} /></div>
         {/* Materials + the Confirm button show right below (the Materials block renders on the Plan step) */}
         {nav(3)}
@@ -1212,7 +1250,7 @@ export default function LightsQuoter() {
       {/* Materials — its own step, right after Difficulty */}
       {(() => {
         // Gutter vs shingle feet from the lines drawn on every side.
-        const mountFt = { gutter: 0, guard: 0, shingle: 0, magnet: 0 };
+        const mountFt = { gutter: 0, guard: 0, shingle: 0, magnet: 0, tab: 0 };
         angles.forEach((a) => (a.lines || []).forEach((l) => { mountFt[l.mount in mountFt ? l.mount : 'gutter'] += Number(l.feet) || 0; }));
         // What the plan needs, in plain words — before the item-by-item list.
         const runs = runsOf(angles, wire);
@@ -1224,21 +1262,21 @@ export default function LightsQuoter() {
         const zipFt = sum(zips, () => true);
         const byColor = (arr, key, test = () => true) => ['white', 'black', 'green'].map((c) => [c, sum(arr, (r) => test(r) && (r[key] || 'white') === c)]).filter(([, f]) => f > 0);
         const colors = (pairs, unit = '') => pairs.map(([c, f]) => `${Math.ceil(f)}${unit} ${c}`).join(' · ');
-        const isFlex = (r) => r.mount === 'gutter';
-        const isTab = (r) => r.mount === 'shingle' || r.mount === 'guard'; // gutter guard → shingle tabs
+        const isFlex = (r) => r.mount !== 'magnet' && r.mount !== 'tab'; // O clips on everything but metal roofs + white-tab lines (older shingle / guard lines too)
+        const isTab = (r) => r.mount === 'tab'; // "Shingle tab (white)" picked on the Plan
         const nm = (re) => (it) => re.test(it?.name || '');
         // Each group: what the plan needs (want = the number the items should add up to), then its items.
         const L = Math.ceil(lightsFt);
         const clipParts = [
           ['flex', isFlex], ['shingle tab', isTab], ['magnet', (r) => r.mount === 'magnet'],
-        ].flatMap(([name, f]) => byColor(runs, 'clip', f).map(([c, ft]) => `${Math.ceil(ft)} ${name === 'flex' && c === 'black' ? 'best clip' : name}${name === 'magnet' ? '' : ` ${c}`}`)); // black gutters use the black C9 Best Clip (no black flex clip)
+        ].flatMap(([name, f]) => byColor(runs, 'clip', f).map(([c, ft]) => `${Math.ceil(ft)} ${name === 'flex' && c === 'black' ? 'best clip' : name === 'flex' ? 'O clip' : name}${name === 'magnet' ? '' : ` ${c}`}`)); // black gutters use the black C9 Best Clip (no black flex clip)
         // Sections: everything that runs the length of the lights adds up to the same feet.
         const lightsSec = `Lights · ${r1(lightsFt)} ft`;
         const groups = [
           { section: lightsSec, label: 'Bulbs', amt: `${L}`, detail: '1 per ft', want: L, test: (it) => kindOf(it) === 'bulb' },
           { section: lightsSec, label: 'Socket wire', amt: `${L} ft`, detail: colors(byColor(runs, 'wire'), ' ft'), want: L, test: nm(/socket\s*wire/i) },
-          { section: lightsSec, label: 'Clips', amt: `${L}`, detail: clipParts.join(' · '), want: L, test: (it) => /clip|shingle tab/i.test(it?.name || '') && !(peaks > 0 && /\bo\s*clips?\b/i.test(it?.name || '')) }, // any clip (flex, tab, magnet, all-in-one); O clips get their own row when there are peaks
-          { section: lightsSec, label: 'O clips', amt: `${peaks}`, detail: '+1 per peak', want: peaks, test: nm(/\bo\s*clips?\b/i), show: peaks > 0 },
+          // Gutters use O clips now, so peaks' O clips count in the same row: lights ft + 1 per peak.
+          { section: lightsSec, label: 'Clips', amt: `${L + peaks}`, detail: [...clipParts, ...(peaks > 0 ? [`+${peaks} O clip (1 per peak)`] : [])].join(' · '), want: L + peaks, test: (it) => /clip|shingle tab/i.test(it?.name || '') },
           { section: `Zip cord · ${zipFt > 0 ? `${r1(zipFt)} ft` : '50 ft'}`, label: 'Zip cord', amt: zipFt > 0 ? `${Math.ceil(zipFt)} ft` : '50 ft', detail: zipFt > 0 ? colors(byColor(zips, 'color'), ' ft') : 'no zip lines measured — default', want: zipFt > 0 ? Math.ceil(zipFt) : 50, test: nm(/zip/i) },
           // Add-ons (trees, doors, wreaths…) — what they use from Material, plus any old per-photo Extras strands.
           ...(() => {
@@ -1255,7 +1293,8 @@ export default function LightsQuoter() {
               { section: sec, label: 'Garland', amt: `${garland}`, detail: '9 ft each', want: garland, test: nm(/garland/i), show: garland > 0 },
             ];
           })(),
-          { section: 'Power', label: 'Plugs', amt: '10 + 10', detail: 'male + female · always black', test: nm(/plug/i) },
+          // 1 male + 1 female per strand (plan line) and per zip cord.
+          { section: 'Power', label: 'Plugs', amt: 'male + female', detail: '1 of each per strand + per zip cord · always black · set by hand', test: nm(/plug/i) },
           { section: 'Power', label: 'Timer', amt: '1', detail: '', test: nm(/timer/i) },
         ].filter((g) => g.show !== false);
         return (
@@ -1263,12 +1302,17 @@ export default function LightsQuoter() {
             <StepHead n={8} title="Materials" sub="Each thing your plan needs, with the items for it right under it." />
             {planLocked && (
               <div className="flex items-center justify-between gap-3 rounded-lg border border-yellow-500/40 bg-yellow-500/10 px-3 py-2">
-                <p className="text-sm text-yellow-300">🔒 Plan locked — materials are locked too.</p>
+                <p className="text-sm text-yellow-300">🔒 Materials locked — the plan is locked too.</p>
                 <button onClick={() => setPlanLocked(false)} className="shrink-0 px-3 py-1.5 rounded-lg text-sm font-semibold cursor-pointer bg-surface-alt text-primary hover:bg-surface">Unlock</button>
               </div>
             )}
             <div className={planLocked ? 'pointer-events-none select-none opacity-80' : ''}>
             <QuoteMaterialsCard part="materials" quoteId={savedId} groups={groups} value={materials} onChange={matSet} notes={matNotes} onNotes={setMatNotes} wire={wire} onWire={wireSet} power={power} onPower={setPower} quote={{ feet, style, count, strands: strandCount, materials, wire, mountFt, runs: runsOf(angles, wire), zips: zipsOf(angles), peaks: angles.reduce((t, x) => t + (x.peaks || []).length, 0) }} />
+            </div>
+            {/* Lock at the bottom, once you've checked the list (same lock as the Plan step + the job card) */}
+            <div className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 ${planLocked ? 'border-yellow-500/40 bg-yellow-500/10' : 'border-border-default bg-surface-alt/30'}`}>
+              <p className="text-sm text-secondary">{planLocked ? <><b className="text-yellow-300">🔒 Materials locked</b> — plan and materials can't be changed.</> : <><b className="text-primary">🔓 Unlocked</b> — lock it once the list is right.</>}</p>
+              <button onClick={() => setPlanLocked((v) => !v)} className={`shrink-0 px-4 py-2 rounded-lg text-sm font-bold cursor-pointer ${planLocked ? 'bg-surface-alt text-primary hover:bg-surface' : 'bg-yellow-400 text-black hover:bg-yellow-300'}`}>{planLocked ? 'Unlock' : '🔒 Lock materials'}</button>
             </div>
           </div>
         );
@@ -1330,8 +1374,6 @@ export default function LightsQuoter() {
         const offerList = (ba?.offers || []).filter((o) => o.on !== false && Number(o.amount) > 0);
         void offerList; // price bump + offers live on the Offers step
         const ftTotal = ['easy', 'medium', 'hard'].reduce((t, k) => t + num(feet[k]), 0);
-        const mats = Object.entries(materials || {}).filter(([, v]) => num(v) > 0)
-          .map(([id, v]) => { const it = allSupplies.find((x) => x.id === id); return [it?.name || id, num(v), it?.image || '']; });
         const included = ['Roofline', ...((ba?.perks || []).map((p) => String(p.title || '').replace(/^[^\w]+\s*/u, '')).filter(Boolean)), ...((ba?.offers || []).filter((o) => o.on !== false && o.kind === 'free').map((o) => o.label).filter(Boolean))]; // the main pieces only, not the full service list
         const Row = ({ k, children }) => (
           <div className="flex items-start justify-between gap-3 border-b border-border-subtle py-2">
@@ -1344,12 +1386,6 @@ export default function LightsQuoter() {
             <StepHead title="Summary" sub="What they're getting." />
             <Row k="Light color">{design?.label || <span className="text-red-400">—</span>}</Row>
             <Row k="Feet">{ftTotal ? `${Math.round(ftTotal * 10) / 10} ft` : <span className="text-red-400">—</span>}</Row>
-            <Row k="Materials">{mats.length ? <ul className="space-y-1">{mats.map(([n, v, img]) => (
-              <li key={n} className="flex items-center justify-end gap-2">
-                <span>{n} <span className="text-muted font-normal">× {v}</span></span>
-                {img ? <img src={img} alt="" className="w-9 h-9 rounded-md object-cover bg-white shrink-0" /> : <span className="w-9 h-9 rounded-md bg-surface-alt shrink-0" />}
-              </li>
-            ))}</ul> : <span className="text-red-400">—</span>}</Row>
             <Row k="Add-ons">{(ba?.addons || []).filter((a) => a.on !== false).length
               ? <ul className="space-y-0.5">{(ba?.addons || []).filter((a) => a.on !== false).map((a) => <li key={a.id}>{a.label}{a.sub ? <span className="text-muted font-normal"> · {a.sub}</span> : null}{Number(a.price) > 0 ? <span className="text-muted font-normal"> · {money(Number(a.price))}</span> : null}</li>)}</ul>
               : <span className="text-muted font-normal">None</span>}</Row>
@@ -1359,6 +1395,23 @@ export default function LightsQuoter() {
       })()}
 
       <LightsMockup part="lines" title="Plan photos" sub="Every side with your lines. Tap one to see it big, or download." angles={angles} setAngles={setAngles} client={client} previews={previews} setPreviews={setPreviews} designId={style} />
+
+      {/* Materials, after the plan */}
+      {(() => {
+        const mats = Object.entries(materials || {}).filter(([, v]) => num(v) > 0)
+          .map(([id, v]) => { const it = allSupplies.find((x) => x.id === id); return [it?.name || id, num(v), it?.image || '']; });
+        return (
+          <div className="space-y-2">
+            <p className="text-base font-bold text-primary">Materials</p>
+            {mats.length ? <div className="grid gap-2 sm:grid-cols-2">{mats.map(([n, v, img]) => (
+              <div key={n} className="flex items-center gap-3 rounded-lg border border-border-subtle bg-surface-alt/30 p-2">
+                {img ? <img src={img} alt="" className="w-11 h-11 rounded-md object-cover bg-white shrink-0" /> : <span className="w-11 h-11 rounded-md bg-surface-alt shrink-0" />}
+                <span className="text-sm font-semibold text-primary">{n} <span className="text-muted font-normal">× {v}</span></span>
+              </div>
+            ))}</div> : <p className="text-sm text-red-400">None picked yet — see the Materials step.</p>}
+          </div>
+        );
+      })()}
       </div>
 
       {/* Their decision: status + plan, saved on the quote (the Quotes list reads this) */}
@@ -1376,6 +1429,16 @@ export default function LightsQuoter() {
             <div className="flex flex-wrap gap-2">
               {[['out', 'Pending'], ['accepted', '✓ Accepted'], ['declined', '✕ Declined'], ['gift', '🎁 Gift']].map(([k, l]) => (
                 <button key={k} onClick={() => setStatus(k)} className={chip(status === k)}>{l}</button>
+              ))}
+            </div>
+            {/* Same dates as the Dates step — change them here too */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              {[['Install', installDate, setInstallDate], ['Takedown', takedownDate, setTakedownDate]].map(([label, val, set]) => (
+                <label key={label} className="block rounded-xl border border-border-default bg-surface-alt/30 p-3 space-y-1.5">
+                  <span className="text-sm font-semibold text-primary">{label}{val ? <span className="ml-2 font-normal text-secondary">{new Date(`${val}T12:00`).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</span> : <span className="ml-2 font-normal text-yellow-300">not set</span>}</span>
+                  <input type="date" value={val} onChange={(e) => set(e.target.value)}
+                    className="block w-full rounded-lg border border-border-strong bg-card px-3 py-2 text-base text-primary outline-none focus:ring-2 focus:ring-ring-brand [color-scheme:dark]" />
+                </label>
               ))}
             </div>
             {status !== 'gift' && <>
@@ -1437,6 +1500,19 @@ export default function LightsQuoter() {
           );
         })()}
       </div>
+      </div>
+
+      {/* Team setup: the crew's link (same one as the Production step) */}
+      <div className="rounded-xl border border-border-default bg-card p-4 space-y-3">
+        <StepHead title="Team setup" sub="The plan (with feet) + materials for your team. No login, no prices." />
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={crewLink} disabled={!savedId} title={savedId ? '' : 'Pick the client first so the quote saves'} className="rounded-lg bg-brand text-on-brand px-3 py-2 text-sm font-bold hover:bg-brand-hover disabled:opacity-40 cursor-pointer">
+            {crewCopied ? '✓ Team link copied' : '📋 Copy team link'}
+          </button>
+          <button onClick={() => openCrewView(savedId, crewToken).then(setCrewToken).catch((e) => say(`Couldn't open team view: ${e.message}`))}
+            disabled={!savedId} className="rounded-lg border border-border-strong px-3 py-2 text-sm font-bold text-primary hover:bg-surface-alt disabled:opacity-40 cursor-pointer">👀 Open team view</button>
+          {crewCopied && <span className="text-xs text-brand-text break-all">{crewCopied}</span>}
+        </div>
       </div>
 
         <div className="flex items-center gap-3 pt-2">

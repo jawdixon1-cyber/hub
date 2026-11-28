@@ -249,6 +249,10 @@ async function handleLightsPresent(req, res) {
     if (/^side:\d{1,2}$/.test(im)) path = `p:value->angles->${Number(im.slice(5))}->>plain`;
     else if (/^prev:\d{1,2}$/.test(im)) path = `p:value->previews->${Number(im.slice(5))}->>image`;
     else if (im === 'night') path = 'p:value->>nightPhoto';
+    if (im === 'night') {
+      const { data: n } = await db.from('app_state').select('value').eq('key', `lq-night:${id}`).maybeSingle();
+      if (n?.value?.src) return sendImg(n.value.src);
+    }
     if (path) {
       const { data: ph } = await db.from('app_state').select(path).eq('key', `lq-data:${id}`).maybeSingle();
       return sendImg(ph?.p);
@@ -262,9 +266,10 @@ async function handleLightsPresent(req, res) {
 
   // The plan without photos, cached by the photos row's timestamp. Read one side at a time —
   // a big quote's whole photos row is too slow to pull at once.
-  const [{ data: stampRow }, { data: cacheRow }] = await Promise.all([
+  const [{ data: stampRow }, { data: cacheRow }, { data: nightRow }] = await Promise.all([
     db.from('app_state').select('updated_at').eq('key', `lq-data:${id}`).maybeSingle(),
     db.from('app_state').select('value').eq('key', `lq-presentplan:${id}`).maybeSingle(),
+    db.from('app_state').select('updated_at, has:value->>src').eq('key', `lq-night:${id}`).maybeSingle(),
   ]);
   const stamp = String(stampRow?.updated_at || '');
   let plan = cacheRow?.value && cacheRow.value.stamp === stamp && stamp && cacheRow.value.sides?.length ? cacheRow.value : null;
@@ -309,7 +314,7 @@ async function handleLightsPresent(req, res) {
       materials: Object.fromEntries(Object.keys(mats).map((k) => [k, 1])),
       angles: plan.sides.map((s) => ({ ...s, plain: url(`side:${s.ai}`) })),
       previews: Array.from({ length: plan.previews }, (_, i) => ({ image: url(`prev:${i}`) })),
-      nightPhoto: plan.night ? url('night') : '',
+      nightPhoto: nightRow?.has ? `${url('night')}${encodeURIComponent(nightRow.updated_at || '')}` : plan.night ? url('night') : '',
     },
     ba: {
       heroY: ba.heroY, adjust: ba.adjust, perks: ba.perks || [], offers: ba.offers || [],

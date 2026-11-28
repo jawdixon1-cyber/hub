@@ -11,16 +11,25 @@ export function AuthProvider({ children }) {
   // Look up user's org_id from org_members when session changes
   useEffect(() => {
     if (!session?.user?.id) { setOrgId(null); return; }
+    // Use this device's remembered org right away (the lookup can take 10+ s when the database is slow),
+    // then confirm it in the background.
+    const memKey = `hub-org-${session.user.id}`;
+    let remembered = null;
+    try { remembered = localStorage.getItem(memKey); } catch { /* private mode */ }
+    if (remembered) setOrgId(remembered);
     supabase
       .from('org_members')
       .select('org_id')
       .eq('user_id', session.user.id)
       .limit(1)
       .maybeSingle()
-      .then(({ data }) => {
-        setOrgId(data?.org_id ?? null);
+      .then(({ data, error }) => {
+        if (error) { if (!remembered) setOrgId(null); return; }
+        const id = data?.org_id ?? null;
+        setOrgId(id);
+        try { if (id) localStorage.setItem(memKey, id); else localStorage.removeItem(memKey); } catch { /* full */ }
       })
-      .catch(() => setOrgId(null));
+      .catch(() => { if (!remembered) setOrgId(null); });
   }, [session?.user?.id]);
 
   useEffect(() => {

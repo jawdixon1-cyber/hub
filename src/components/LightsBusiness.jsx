@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { PlanOverlay, OutletMarks } from './LightsMarkup';
 import { supabase } from '../lib/supabase';
 import { STARTER_SUPPLIES, STYLE_LABEL, quoteMaterials, quoteFeet, packPlan, kindOf } from '../lib/lightsMaterials';
-import { listQuotes, getQuote, patchQuoteMeta, openCrewView, referLinks, referInbox, makeReferLink, markReferAdded } from '../lib/lightsStore';
+import { listQuotes, cachedQuotes, getQuote, patchQuoteMeta, openCrewView, referLinks, referInbox, makeReferLink, markReferAdded } from '../lib/lightsStore';
 import { useJobberList, nameKey } from '../lib/jobberLights';
 import { LIGHTS_INSTALL_TARGET } from '../lib/weeklyBonus';
 import { CrewPhoto } from './CrewStrandMap';
@@ -33,8 +33,16 @@ const SUPPLIERS = [
 const orderUrl = (it) => it.url || `${LAW_URL}/search?q=${encodeURIComponent(it.name || '')}`;
 // Lights at Wholesale (Shopify) cart link: /cart/<variant>:<qty>,… fills the cart
 // in one click. Each supply's `cart` = [{ size, id }] (store options, big → small).
+// Store links for items whose saved data has none, by product page (Bulk Christmas Lights O clips: case of 1000 + pack of 100).
+const KNOWN_CART = {
+  'bulkchristmaslights.com/products/bcl-c9-o-clip-1-000-case': { white: [{ id: '52007016628440', size: 1000 }, { id: '52007016497368', size: 100 }], black: [{ id: '52007016661208', size: 1000 }, { id: '52007016530136', size: 100 }] },
+};
+const knownCart = (it) => {
+  const k = Object.keys(KNOWN_CART).find((u) => String(it?.url || '').includes(u));
+  return k ? KNOWN_CART[k][/black/i.test(it?.name || '') ? 'black' : 'white'] : [];
+};
 function cartLines(it, need) {
-  const vs = [...(it?.cart || [])].filter((v) => v.id && v.size > 0).sort((a, b) => b.size - a.size).slice(0, 2);
+  const vs = [...(it?.cart?.length ? it.cart : knownCart(it))].filter((v) => v.id && v.size > 0).sort((a, b) => b.size - a.size).slice(0, 2);
   if (!vs.length || need <= 0) return [];
   const [big, small] = vs;
   if (!small) return [[big.id, Math.ceil(need / big.size - 1e-9)]];
@@ -1520,17 +1528,22 @@ export default function LightsBusiness({ view, onOpen = null }) {
     }));
     return (rawItems || []).map((x) => ({ ...x, onOrder: n(x.extraOnOrder) + (q[x.id] || 0) }));
   }, [rawItems, ordersStored]);
-  const [quotes, setQuotes] = useState([]);
-  const [quotesReady, setQuotesReady] = useState(false); // quotes load ~2 s after the page; don't say "no quote" before then
+  const [quotes, setQuotes] = useState(() => cachedQuotes() || []); // last list on this device: shows at once, fresh one replaces it
+  const [quotesReady, setQuotesReady] = useState(() => !!cachedQuotes()); // quotes load ~2 s after the page; don't say "no quote" before then
+  // Clients with a Hub lights quote: their Jobber jobs are lights jobs whatever the title ("Quote for Heather").
+  const quotedClientIds = useMemo(() => new Set(quotes.map((q) => q.clientInfo?.id).filter(Boolean)), [quotes]);
+  const isLightsJob = (j) => isLightsTitle(j.title) || !!(j.clientId && quotedClientIds.has(j.clientId));
   // Jobs pull their materials straight from their quote — one source, always in sync.
   // (Installed jobs keep what was actually used.) A job with no quote keeps its own list.
   const jobsMap = useMemo(() => {
     const raw = jobsStored || {};
     const live = Object.fromEntries((schedule.jobs || []).map((j) => [j.id, j]));
     // Which lights job this is for the client (by job number): 0 = first install, 1+ = add-on trips
-    const lightsJobs = (schedule.jobs || []).filter((j) => j.status !== 'archived' && (isLightsTitle(j.title) || !String(j.title || '').trim())); // an add-on job often has no title
+    // A lights job: lights in the title, no title (add-ons often have none), or its client has a Hub lights quote
+    // (Jobber names converted jobs "Quote for Heather" — that one went missing 11-27).
+    const lightsJobs = (schedule.jobs || []).filter((j) => j.status !== 'archived' && (isLightsJob(j) || !String(j.title || '').trim()));
     const nthOf = (id) => { const me = live[id]; if (!me) return 0; const mine = lightsJobs.filter((x) => (me.clientId && x.clientId === me.clientId) || nameKey(x.clientName) === nameKey(me.clientName)).sort((a, b) => Number(a.jobNumber) - Number(b.jobNumber)); return Math.max(0, mine.findIndex((x) => x.id === id)); };
-    const ids = new Set([...Object.keys(raw), ...lightsJobs.filter((j) => isLightsTitle(j.title) || quotes.some((q) => (j.clientId && q.clientInfo?.id === j.clientId))).map((j) => j.id)]);
+    const ids = new Set([...Object.keys(raw), ...lightsJobs.filter((j) => isLightsJob(j) || quotes.some((q) => (j.clientId && q.clientInfo?.id === j.clientId))).map((j) => j.id)]);
 
     const out = {};
     ids.forEach((id) => {
@@ -1561,6 +1574,8 @@ export default function LightsBusiness({ view, onOpen = null }) {
     return () => { stop = true; };
   }, [view, quotesReady, quotes]);
   useEffect(() => { refresh(); }, [view]);
+  // Keep Jobs + Material in step with quote changes made anywhere (phone, other tab): re-check every minute.
+  useEffect(() => { const t = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60000); return () => clearInterval(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const patchItem = (id, p) => setItems((list) => (list || []).map((x) => (x.id === id ? { ...x, ...p } : x)));
 
@@ -1587,7 +1602,7 @@ export default function LightsBusiness({ view, onOpen = null }) {
   if (view === 'jobs') {
     const lightsClients = new Set([...jobber.quotes.map((q) => nameKey(q.clientName)), ...lightsReq.requests.map((r) => nameKey(r.clientName))]);
     const jobberJobs = schedule.jobs.filter((j) => j.status !== 'archived'
-      && (isLightsTitle(j.title) || (!j.title.trim() && lightsClients.has(nameKey(j.clientName)))));
+      && (isLightsJob(j) || (!j.title.trim() && lightsClients.has(nameKey(j.clientName)))));
     // Every job always has a timer + plugs unless it's installed (then it's what was used).
     const withTimer = (saved) => (saved.installed ? saved : { ...saved, materials: withDefaults(saved.materials, items, saved.noAuto) });
     // Jobs done without a Jobber job (e.g. Jude's own house): saved as hub-<quoteId>, same flow as any job.
@@ -1606,7 +1621,7 @@ export default function LightsBusiness({ view, onOpen = null }) {
     const patchJob = (j, p) => setJobsMap((m) => ({ ...(m || {}), [j.id]: { clientName: j.clientName, title: j.title, date: j.visitAt, ...((m || {})[j.id] || {}), ...p } }));
     const itemById = (id) => items.find((x) => x.id === id);
     // A quote you linked by hand wins; otherwise match by Jobber client / name.
-    const jobNth = (j) => { const lj = (schedule.jobs || []).filter((x) => x.status !== 'archived' && (isLightsTitle(x.title) || !String(x.title || '').trim())); const mine = lj.filter((x) => (j.clientId && x.clientId === j.clientId) || nameKey(x.clientName) === nameKey(j.clientName)).sort((a, b) => Number(a.jobNumber) - Number(b.jobNumber)); return Math.max(0, mine.findIndex((x) => x.id === j.id)); };
+    const jobNth = (j) => { const lj = (schedule.jobs || []).filter((x) => x.status !== 'archived' && (isLightsJob(x) || !String(x.title || '').trim())); const mine = lj.filter((x) => (j.clientId && x.clientId === j.clientId) || nameKey(x.clientName) === nameKey(j.clientName)).sort((a, b) => Number(a.jobNumber) - Number(b.jobNumber)); return Math.max(0, mine.findIndex((x) => x.id === j.id)); };
     const jobQuote = (j) => matchQuote(quotes, { quoteId: j.saved?.quoteId, clientId: j.clientId, clientName: j.clientName, nth: jobNth(j) });
     // An add-on install (its own trip): its quote is an add-on inside another deal
     const isAddonJob = (j) => jobQuote(j)?.kind === 'addon';
@@ -1734,7 +1749,16 @@ export default function LightsBusiness({ view, onOpen = null }) {
         ids.forEach((id, i) => { const v = i === ids.length - 1 ? left : Math.round((Math.ceil(total) * n(draft[id])) / sum); draft[id] = String(Math.max(0, v)); left -= v; });
       };
       if (lightFt > 0) ['bulb', 'wire'].forEach((k) => spread((it) => it && kindOf(it) === k, lightFt));
-      if (lightFt > 0) spread((it) => it && kindOf(it) === 'clip' && !/\bo\s*clips?\b/i.test(it.name), lightFt);
+      if (lightFt > 0) {
+        const isO = (it) => /\bo\s*clips?\b/i.test(it?.name || '');
+        const hasOther = Object.keys(draft).some((id) => { const it = itemById(id); return it && kindOf(it) === 'clip' && !isO(it) && n(draft[id]) > 0; });
+        if (hasOther) spread((it) => it && kindOf(it) === 'clip' && !isO(it), lightFt); // O clips = peaks only
+        else { // O clips on the gutters too (2026-11-27+): actual feet + the planned peaks
+          const plannedO = Object.keys(planned).filter((id) => isO(itemById(id))).reduce((t, id) => t + n(planned[id]), 0);
+          const planBulbs = Object.keys(planned).filter((id) => kindOf(itemById(id) || {}) === 'bulb').reduce((t, id) => t + n(planned[id]), 0);
+          spread((it) => it && isO(it), lightFt + Math.max(0, plannedO - planBulbs));
+        }
+      }
       if (zipFt > 0) spread((it) => it && /zip/i.test(it.name), zipFt);
       const planFt = Object.keys(planned).filter((id) => kindOf(itemById(id) || {}) === 'bulb').reduce((t, id) => t + n(planned[id]), 0);
       return { draft, info: { lightFt: Math.round(lightFt * 10) / 10, zipFt: Math.round(zipFt * 10) / 10, planFt } };
@@ -2122,12 +2146,12 @@ export default function LightsBusiness({ view, onOpen = null }) {
                     {['materials', 'schedule', 'stock', 'ready'].includes(stage) && installing?.id !== j.id && (
                       <button onClick={() => startInstall(j)} disabled={installBusy === j.id} className="px-3 py-1.5 rounded-lg bg-brand text-on-brand text-sm font-semibold cursor-pointer disabled:opacity-60">{installBusy === j.id ? 'Loading crew numbers…' : '✓ Mark installed'}</button>
                     )}
-                    <button onClick={() => onOpen(qq.id, 3)} className={btn}>📐 Plan</button>
-                    <button onClick={() => onOpen(qq.id, 7)} className={btn}>📦 Materials</button>
+                    <button onClick={() => onOpen(qq.id, 3, qq.client)} className={btn}>📐 Plan</button>
+                    <button onClick={() => onOpen(qq.id, 7, qq.client)} className={btn}>📦 Materials</button>
                     {/* Lock / unlock the plan + materials (same lock as the quote's Plan step) */}
                     <button onClick={() => { const on = !qq.planLocked; setQuotes((qs) => qs.map((x) => (x.id === qq.id ? { ...x, planLocked: on } : x))); patchQuoteMeta(qq.id, { planLocked: on }).catch(() => refresh()); }}
                       className={`px-3 py-1.5 rounded-lg text-sm font-semibold cursor-pointer ${qq.planLocked ? 'border border-yellow-500/50 bg-yellow-500/10 text-yellow-300 hover:bg-yellow-500/20' : 'bg-yellow-400 text-black hover:bg-yellow-300'}`}>
-                      {qq.planLocked ? '🔒 Locked · Unlock' : '🔓 Lock plan + materials'}
+                      {qq.planLocked ? '🔒 Locked · Unlock' : '🔓 Lock materials'}
                     </button>
                     <button className={btn} onClick={() => openCrewView(qq.id, qq.crewToken)
                       .then((t) => setQuotes((qs) => qs.map((x) => (x.id === qq.id ? { ...x, crewToken: t } : x))))
@@ -2170,7 +2194,7 @@ export default function LightsBusiness({ view, onOpen = null }) {
         {schedule.error && !all.length && <p className="text-sm text-red-400">Couldn't reach Jobber: {schedule.error.slice(0, 80)}</p>}
         {!schedule.loading && !schedule.error && !all.length && <p className="text-sm text-muted">No lights jobs in Jobber yet.</p>}
         {all.length > 0 && (
-          <p className="text-base font-bold text-primary">{all.length} job{all.length === 1 ? '' : 's'} <span className="text-sm font-normal text-muted">· 🔒 {all.filter((j) => jobQuote(j)?.planLocked).length} plans locked</span></p>
+          <p className="text-base font-bold text-primary">{all.length} job{all.length === 1 ? '' : 's'} <span className="text-sm font-normal text-muted">· 🔒 {all.filter((j) => jobQuote(j)?.planLocked).length} locked</span></p>
         )}
         {(() => {
           // One-time cleanup: jobs that still carry their own old list. You pick which list is right.
@@ -2291,7 +2315,7 @@ export default function LightsBusiness({ view, onOpen = null }) {
   if (view === 'sales') {
     const lightsClients = new Set([...jobber.quotes.map((q) => nameKey(q.clientName)), ...lightsReq.requests.map((r) => nameKey(r.clientName))]);
     const sold = schedule.jobs.filter((j) => j.status !== 'archived'
-      && (isLightsTitle(j.title) || (!j.title.trim() && lightsClients.has(nameKey(j.clientName)))))
+      && (isLightsJob(j) || (!j.title.trim() && lightsClients.has(nameKey(j.clientName)))))
       .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
     const total = sold.reduce((t, j) => t + n(j.total), 0);
     const day = (iso) => (iso ? new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '—');
@@ -2386,7 +2410,7 @@ export default function LightsBusiness({ view, onOpen = null }) {
       // back to the spare you want to keep on top of booked jobs.
       const left = n(x.onHand) + coming - com - ret;
       const spare = n(x.spare); // "Alert below": spare left after booked jobs
-      const gap = Math.max(0, spare - left);
+      const gap = x.noReorder ? 0 : Math.max(0, spare - left); // "Don't reorder" (e.g. green zip going away): never ask to buy it
       // Buy in set batches (e.g. 1000 ft spools) until back above the alert line.
       const need = gap && n(x.buy) ? Math.ceil(gap / n(x.buy)) * n(x.buy) : gap;
       // Round up to what the store actually sells (e.g. 250 shingle tabs → 3 packs of 100 = 300).
@@ -2437,14 +2461,25 @@ export default function LightsBusiness({ view, onOpen = null }) {
                   <p className="text-[11px] text-muted">{toBuy.length ? <><span className="text-red-400 font-semibold">{toBuy.length} to order</span> · highlighted in red</> : 'Nothing to order right now'}</p>
                 </div>
                 {toBuy.length > 0 && (() => {
+                  // One cart per store (each item's store = its product link's site). Lights at Wholesale gets the discount code.
                   const inCart = toBuy.filter((r) => cartLines(r.x, r.need).length);
                   const elsewhere = toBuy.filter((r) => !cartLines(r.x, r.need).length);
                   if (!inCart.length) return null;
-                  const href = `${LAW_URL}/cart/${inCart.flatMap((r) => cartLines(r.x, r.need)).map(([id, q]) => `${id}:${q}`).join(',')}?discount=${CART_CODE}`;
+                  const storeOf = (x) => { try { const h = new URL(x.url || '').origin; return /lightsatwholesale/i.test(h) || !x.url ? LAW_URL : h; } catch { return LAW_URL; } };
+                  const stores = [...new Set(inCart.map((r) => storeOf(r.x)))].sort((a, b) => (a === LAW_URL ? -1 : b === LAW_URL ? 1 : 0));
+                  const nameOf = (u) => (u === LAW_URL ? 'Lights at Wholesale' : /bulkchristmaslights/i.test(u) ? 'Bulk Christmas Lights' : u.replace(/^https?:\/\/(www\.)?/, ''));
                   return (
-                    <div className="text-right shrink-0">
-                      <a href={href} target="_blank" rel="noreferrer" className="inline-block px-3 py-1.5 rounded-lg bg-red-500 text-white text-xs font-bold hover:bg-red-600">🛒 Build my cart · {inCart.length} item{inCart.length === 1 ? '' : 's'}</a>
-                      <p className="text-[10px] text-muted mt-1">Lights at Wholesale · {CART_CODE} applied · you check out</p>
+                    <div className="text-right shrink-0 space-y-1.5">
+                      {stores.map((st) => {
+                        const rows = inCart.filter((r) => storeOf(r.x) === st);
+                        const href = `${st}/cart/${rows.flatMap((r) => cartLines(r.x, r.need)).map(([id, q]) => `${id}:${q}`).join(',')}${st === LAW_URL ? `?discount=${CART_CODE}` : ''}`;
+                        return (
+                          <div key={st}>
+                            <a href={href} target="_blank" rel="noreferrer" className="inline-block px-3 py-1.5 rounded-lg bg-red-500 text-white text-xs font-bold hover:bg-red-600">🛒 {stores.length > 1 ? `${nameOf(st)} cart` : 'Build my cart'} · {rows.length} item{rows.length === 1 ? '' : 's'}</a>
+                            <p className="text-[10px] text-muted mt-0.5">{nameOf(st)}{st === LAW_URL ? ` · ${CART_CODE} applied` : ''} · you check out</p>
+                          </div>
+                        );
+                      })}
                       {elsewhere.length > 0 && <p className="text-[10px] text-yellow-400">Order separately: {elsewhere.map((r) => r.x.name).join(', ')}</p>}
                     </div>
                   );
@@ -2462,11 +2497,6 @@ export default function LightsBusiness({ view, onOpen = null }) {
                   {head}
                   <div className={`border-t border-border-subtle border-l-4 ${buy ? 'bg-red-500/[0.09] border-l-red-500' : x.note ? 'bg-yellow-500/[0.08] border-l-yellow-500' : 'border-l-transparent'}`}>
                     <button onClick={() => setEditing(open ? '' : x.id)} className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-alt/50 cursor-pointer">
-                      {/* NEED: how many upcoming jobs need */}
-                      <span className="w-16 text-right shrink-0">
-                        <span className="block text-[10px] uppercase tracking-wide text-muted">Need</span>
-                        <span className={`block text-lg font-bold tabular-nums leading-tight ${com > 0 ? 'text-primary' : 'text-muted'}`}>{Math.round(com)}</span>
-                      </span>
                       {buy ? (
                         <span className="w-28 text-right shrink-0 text-red-400 whitespace-nowrap">
                           <span className="block text-[10px] uppercase tracking-wide">Left</span>
@@ -2507,13 +2537,13 @@ export default function LightsBusiness({ view, onOpen = null }) {
                       </span>
                     </button>
                     {buy && !open && (
-                      <div className="flex items-center gap-3 px-4 pb-2.5 -mt-1 pl-[192px] text-xs">
+                      <div className="flex items-center gap-3 px-4 pb-2.5 -mt-1 pl-[116px] text-xs">
                         <a href={orderUrl(x)} target="_blank" rel="noreferrer" className="font-semibold text-red-400 hover:underline">🛒 Order {plan ? plan.text : `${Math.ceil(need)} ${x.unit}`}</a>
                         <button onClick={() => patchItem(x.id, { extraOnOrder: n(x.extraOnOrder) + (plan ? plan.qty : Math.ceil(need)) })} className="text-muted hover:text-primary underline cursor-pointer">I ordered it</button>
                       </div>
                     )}
                     {n(x.extraOnOrder) > 0 && !open && (
-                      <div className="px-4 pb-2.5 -mt-1 pl-[192px]">
+                      <div className="px-4 pb-2.5 -mt-1 pl-[116px]">
                         <button onClick={() => patchItem(x.id, { onHand: n(x.onHand) + n(x.extraOnOrder), extraOnOrder: '' })} className="px-2 py-0.5 rounded-md bg-brand text-on-brand text-[11px] font-semibold cursor-pointer">It arrived — add {n(x.extraOnOrder)} to Have</button>
                       </div>
                     )}
@@ -2523,6 +2553,10 @@ export default function LightsBusiness({ view, onOpen = null }) {
                           <p className="text-xs text-secondary"><span className="text-muted">Jobs using it:</span> {byJob[x.id].map(([who, q, kind]) => `${who}${kind === 'addon' ? ' add-on' : ''} ${Math.round(q)}${kind === 'quote' ? ' (quote)' : ''}`).join(' · ')}</p>
                         )}
                         <div className="flex items-end gap-3 flex-wrap">
+                          <label className="flex items-center gap-1.5 text-[11px] text-muted self-center cursor-pointer">
+                            <input type="checkbox" checked={!!x.noReorder} onChange={(e) => patchItem(x.id, { noReorder: e.target.checked })} className="w-4 h-4 accent-[#7DC243]" />
+                            Don't reorder
+                          </label>
                           {[['Have', 'onHand'], ['Alert below', 'spare'], ['Buy at a time', 'buy'], ['Ordered (no receipt)', 'extraOnOrder'], ['Cost $', 'cost']].map(([lbl, k]) => (
                             <label key={k} className="text-[11px] text-muted">
                               {lbl}
@@ -2968,11 +3002,11 @@ export default function LightsBusiness({ view, onOpen = null }) {
   // visit not done yet, and not archived / waiting on an invoice.
   const lightsJobs = schedule.jobs.filter((j) => j.visitAt && !j.visitDone
     && ['upcoming', 'today', 'action_required'].includes(j.status)
-    && (isLightsTitle(j.title) || (!j.title.trim() && lightsClients.has(nameKey(j.clientName)))));
+    && (isLightsJob(j) || (!j.title.trim() && lightsClients.has(nameKey(j.clientName)))));
   const jobFor = (name) => lightsJobs.filter((j) => nameKey(j.clientName) === nameKey(name)).sort((a, b) => new Date(a.visitAt) - new Date(b.visitAt))[0];
   // Won but not booked = no lights job at all in Jobber (upcoming or already done).
   const hasAnyLightsJob = (name) => schedule.jobs.some((j) => nameKey(j.clientName) === nameKey(name) && j.status !== 'archived'
-    && (isLightsTitle(j.title) || !j.title.trim()));
+    && (isLightsJob(j) || !j.title.trim()));
   const wonNotScheduled = jWon.filter((q) => !hasAnyLightsJob(q.clientName));
   const sumQ = (list) => list.reduce((t, q) => t + n(q.total), 0);
 
@@ -2998,7 +3032,7 @@ export default function LightsBusiness({ view, onOpen = null }) {
     const jNames = new Set(reqs.map((r) => nameKey(r.clientName)));
     const hit = (x) => hit0(x) || jNames.has(nameKey(x.clientName));
     const qs = jq.filter(hit);
-    const job = schedule.jobs.find((j) => hit(j) && j.status !== 'archived' && (isLightsTitle(j.title) || !j.title.trim()));
+    const job = schedule.jobs.find((j) => hit(j) && j.status !== 'archived' && (isLightsJob(j) || !j.title.trim()));
     const won = qs.find((q) => q.status === 'approved' || q.status === 'converted');
     const open = qs.find((q) => q.status === 'awaiting_response' || q.status === 'changes_requested');
     const assess = reqs.find((r) => r.assessmentAt);

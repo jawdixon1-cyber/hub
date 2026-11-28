@@ -254,7 +254,8 @@ function App() {
         for (const row of rows) next[row.key] = row.value;
         // Cache everything except the heavy keys, after the page has painted.
         const light = {};
-        for (const k of Object.keys(next)) if (!HEAVY_KEYS.includes(k)) light[k] = next[k];
+        // Applications are kept too (~600 KB) so Hiring shows them instantly instead of "No applications yet".
+        for (const k of Object.keys(next)) if (!HEAVY_KEYS.includes(k) || k === 'greenteam-applications') light[k] = next[k];
         setTimeout(() => { try { localStorage.setItem(DATA_CACHE_KEY, JSON.stringify(light)); } catch { /* full */ } }, 0);
         return next;
       });
@@ -293,10 +294,12 @@ function App() {
       setRefreshing(false);
 
       // Phase 2: everything else except the heavy keys, in the background
+      // Phase 3 (heavy keys: applications, receipts, training) starts at the same time — waiting for phase 2
+      // first made Hiring say "No applications yet" for 10+ s while 52 applications were sitting there.
+      // One request per heavy key, so small ones (applications) don't wait on big ones (receipt log).
+      HEAVY_KEYS.forEach((k) => withRetry(() => fetchKeys([k])).then(mergeIntoCloud).catch((err) => console.warn('[loadData] heavy fetch failed:', k, err.message)));
       withRetry(() => fetchKeys(null, [...CRITICAL_KEYS, ...HEAVY_KEYS])).then((rows) => {
         mergeIntoCloud(rows);
-        // Phase 3: the big photo-heavy keys last
-        return withRetry(() => fetchKeys(HEAVY_KEYS)).then(mergeIntoCloud);
       }).catch((err) => {
         // Background failure is non-fatal — keep using critical + cached data
         console.warn('[loadData] background fetch failed:', err.message);
@@ -313,11 +316,11 @@ function App() {
 
   useEffect(() => {
     if (session) loadData();
-    else {
+    else if (!authLoading) { // only once sign-in has been checked — clearing during the first split second wiped the saved copy on every load (~9 s wait)
       setCloudData(null);
       try { localStorage.removeItem(DATA_CACHE_KEY); } catch {}
     }
-  }, [session, loadData]);
+  }, [session, authLoading, loadData]);
 
   // Public routes (no auth required)
   const loc = useLocation();

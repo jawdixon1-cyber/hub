@@ -44,6 +44,8 @@ function pitchFromLine(pts) {
 // straight lines ({x1,y1,x2,y2}) are converted on the way in.
 const ptsOf = (l) => l.pts || [{ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }];
 // mount: 'gutter' (flex clips), 'guard' (gutter guard → shingle tabs, since the guard covers the gutter), 'shingle' (shingle tabs) or 'magnet' (metal roofs). Older lines = gutter.
+// What the Plan offers now: O clips (default) or magnet clips. 'gutter' = O clip on new quotes.
+const CLIP_CHOICES = [['gutter', 'O clip', 'white O clips'], ['tab', 'Shingle tab (white)', 'white shingle tabs'], ['magnet', 'Magnet', 'magnet clips (metal roof)']];
 const MOUNTS = [['gutter', 'Gutter', 'flex clips'], ['guard', 'Gutter guard', 'shingle tabs (guard covers the gutter)'], ['shingle', 'Shingle', 'shingle tabs'], ['magnet', 'Magnet', 'magnet clips (metal roof)']];
 const normalize = (l) => ({ feet: l.feet, level: l.level, mount: l.mount || 'gutter', pts: ptsOf(l), ...(l.color ? { color: l.color } : {}), ...(l.clip ? { clip: l.clip } : {}) });
 
@@ -72,7 +74,7 @@ function labelAt(pts) {
 
 // Feet tag: text, size, and a spot that doesn't overlap other tags.
 const tagFs = (w, h, scale = 1) => Math.max(14, Math.round(Math.max(w, h) / 55)) * scale;
-const tagText = (l, editing, jump) => `${l.feet ? `${l.feet} ft` : '? ft'}${editing && !jump ? (l.mount === 'shingle' ? ' · tab' : l.mount === 'magnet' ? ' · mag' : l.mount === 'guard' ? ' · guard' : '') : ''}`;
+const tagText = (l, editing, jump) => `${l.feet ? `${l.feet} ft` : '? ft'}${editing && !jump ? (l.mount === 'magnet' ? ' · mag' : l.mount === 'tab' ? ' · tab' : '') : ''}`;
 const tagW = (text, fs) => text.length * fs * 0.6 + fs * 0.6;
 // items: [{ mx, my, tw }] (anchor on the line + tag width) → [{ x, y }] tag centers.
 // Each tag takes the nearest open spot: above its line, then below, then shifted sideways, then farther out.
@@ -296,7 +298,7 @@ export default function LightsMarkup({ photo, initialLines = [], initialScale = 
   const [across, setAcross] = useState('');
   const [pitch, setPitch] = useState(6);
   const [level, setLevel] = useState(() => localStorage.getItem('lights-markup-level') || 'easy');
-  const [mount, setMount] = useState(() => localStorage.getItem('lights-markup-mount') || 'gutter');
+  const [mount, setMount] = useState(() => (['magnet', 'tab'].includes(localStorage.getItem('lights-markup-mount')) ? localStorage.getItem('lights-markup-mount') : 'gutter')); // new lines: O clip unless you last picked Magnet
   const svgRef = useRef(null);
   const [ppx, setPpx] = useState(1);
   const feetRef = useRef(null);
@@ -612,10 +614,11 @@ export default function LightsMarkup({ photo, initialLines = [], initialScale = 
               </button>
             ))}
             {/* Plan options stacked: one row each for On / Wire / Clips */}
-            {!measuring && <div className="flex items-center gap-2 flex-wrap"><span className="w-12 text-neutral-400">On:</span>
-            {MOUNTS.map(([k, label, tip]) => (
+            {/* Clips: O clip (default) or Magnet. */}
+            {!measuring && <div className="flex items-center gap-2 flex-wrap"><span className="w-12 text-neutral-400">Clips:</span>
+            {CLIP_CHOICES.map(([k, label, tip]) => (
               <button key={k} title={`Uses ${tip}`} onClick={() => { snap(); edit({ mount: k }); setMount(k); }}
-                className={`px-2.5 h-8 rounded-md text-xs font-bold border cursor-pointer ${(cur.mount || 'gutter') === k ? 'bg-white text-black border-white' : 'border-[#404040] text-neutral-300'}`}>
+                className={`px-2.5 h-8 rounded-md text-xs font-bold border cursor-pointer ${(cur.mount === 'magnet' || cur.mount === 'tab' ? cur.mount : 'gutter') === k ? 'bg-white text-black border-white' : 'border-[#404040] text-neutral-300'}`}>
                 {label}
               </button>
             ))}</div>}
@@ -631,7 +634,7 @@ export default function LightsMarkup({ photo, initialLines = [], initialScale = 
               <Swatch key={k} hex={hex} label={label} on={(cur.color || 'white') === k} onClick={() => { snap(); edit({ color: k }); setNewColor(k); }} />
             ))}</div>}
             {/* Clips: gutter lines only — white by default, black for black gutters. Shingle tabs are always black. */}
-            {!measuring && (cur.mount || 'gutter') === 'gutter' && <div className="flex items-center gap-2 flex-wrap"><span className="w-12 text-neutral-400">Clips:</span>
+            {!measuring && (cur.mount || 'gutter') === 'gutter' && cur.clip === 'black' && <div className="flex items-center gap-2 flex-wrap"><span className="w-12 text-neutral-400">Color:</span>
             {ZIP_COLORS.filter(([k]) => k !== 'green').map(([k, label, hex]) => (
               <Swatch key={`c${k}`} hex={hex} label={label} on={(cur.clip === 'black' ? 'black' : 'white') === k} onClick={() => { snap(); edit({ clip: k }); }} />
             ))}</div>}

@@ -21,7 +21,7 @@ const ends = (pts) => [pts[0], pts[pts.length - 1]];
 // steep in the photo is probably a slope (rake).
 export function piecesOf(line, steep = 0.25) {
   const pts = ptsOf(line);
-  const canSlope = line.mount === 'shingle' || line.mount === 'magnet';
+  const canSlope = line.mount === 'shingle' || line.mount === 'tab' || line.mount === 'magnet';
   const out = [];
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1], b = pts[i];

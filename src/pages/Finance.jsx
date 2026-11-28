@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   DollarSign, TrendingUp, TrendingDown, RefreshCw,
   FileText, CreditCard, ArrowLeft, Link2, AlertCircle,
@@ -86,7 +86,9 @@ function parsePnLRows(report) {
 
 export default function Finance() {
   const navigate = useNavigate();
-  const { ownerMode } = useAuth();
+  const { ownerMode, session } = useAuth();
+  const tokRef = useRef(''); tokRef.current = session?.access_token || '';
+  const qbAuth = () => ({ headers: { Authorization: `Bearer ${tokRef.current}` } }); // QuickBooks data needs owner sign-in (always the current token)
   const [tab, setTab] = useState('overview');
   const [connected, setConnected] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -122,7 +124,7 @@ export default function Finance() {
     if (!connected) return;
     setError(null);
     try {
-      const res = await fetch('/api/qb-data?action=dashboard');
+      const res = await fetch('/api/qb-data?action=dashboard', qbAuth());
       if (!res.ok) throw new Error((await res.json()).error || 'Failed to load');
       const data = await res.json();
       setDashboard(data);
@@ -137,7 +139,7 @@ export default function Finance() {
   const loadInvoices = useCallback(async () => {
     if (!connected) return;
     try {
-      const res = await fetch('/api/qb-data?action=invoices');
+      const res = await fetch('/api/qb-data?action=invoices', qbAuth());
       if (!res.ok) throw new Error((await res.json()).error || 'Failed to load');
       const data = await res.json();
       setInvoices(data?.QueryResponse?.Invoice || []);
@@ -150,7 +152,7 @@ export default function Finance() {
   const loadExpenses = useCallback(async () => {
     if (!connected) return;
     try {
-      const res = await fetch('/api/qb-data?action=expenses');
+      const res = await fetch('/api/qb-data?action=expenses', qbAuth());
       if (!res.ok) throw new Error((await res.json()).error || 'Failed to load');
       const data = await res.json();
       setExpenses(data?.QueryResponse?.Purchase || []);
@@ -163,7 +165,7 @@ export default function Finance() {
   const loadPnl = useCallback(async () => {
     if (!connected) return;
     try {
-      const res = await fetch(`/api/qb-data?action=profit-and-loss&startDate=${pnlStart}&endDate=${pnlEnd}`);
+      const res = await fetch(`/api/qb-data?action=profit-and-loss&startDate=${pnlStart}&endDate=${pnlEnd}`, qbAuth());
       if (!res.ok) throw new Error((await res.json()).error || 'Failed to load');
       const data = await res.json();
       setPnlReport(data);

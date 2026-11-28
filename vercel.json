@@ -107,6 +107,10 @@
     {
       "path": "/api/cron/sync-jobber",
       "schedule": "0 9 * * *"
+    },
+    {
+      "path": "/api/qb-data?action=keepalive",
+      "schedule": "30 9 * * *"
     }
   ]
 }

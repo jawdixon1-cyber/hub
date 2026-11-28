@@ -95,12 +95,13 @@ export function quoteMaterials(q, items) {
       runs.forEach((r) => {
         const c = tone(r.wire);
         put(findItem(items, colorRe(c), 'wire') || items.find((it) => kindOf(it) === 'wire'), n(r.ft) * k);
-        // Clips (final, 2026-11-12): shingle tabs are always BLACK; gutters white flex, or black C9 Best Clip on black gutters; O clips white.
-        const cc = r.mount === 'shingle' || r.mount === 'guard' ? 'black' : r.clip === 'black' ? 'black' : 'white';
+        // Clips (2026-11-27): gutters → white O clips (black C9 Best Clip on black gutters); shingle tabs always BLACK; magnet on metal.
+        // Only O clips + magnets now: older shingle / gutter-guard lines fill as O clips too.
+        const cc = r.clip === 'black' && r.mount !== 'shingle' && r.mount !== 'guard' ? 'black' : 'white';
         const clip = r.mount === 'magnet' ? pick(/magnet/i, cc)
-          : r.mount === 'shingle' || r.mount === 'guard' ? pick(/shingle tab/i, cc)
+          : r.mount === 'tab' ? pick(/shingle tab/i, 'white') // picked "Shingle tab (white)" on the Plan
           : cc === 'black' ? clips.find((it) => /best clip/i.test(it.name) && /black/i.test(it.name)) || pick(/flex/i, cc) // black gutters → black C9 Best Clip (no black flex at Lights at Wholesale)
-          : pick(/flex/i, cc); // gutter
+          : clips.find((it) => /\bo\s*clips?\b/i.test(it.name) && /white/i.test(it.name)) || pick(/flex/i, cc); // gutter → white O clips (2026-11-27), flex if none stocked
         put(clip || allInOne, n(r.ft) * k);
       });
       Object.entries(acc).forEach(([id, qty]) => add({ id }, qty));
@@ -109,13 +110,17 @@ export function quoteMaterials(q, items) {
     add(findItem(items, q?.wire === 'black' ? /black/i : /white/i, 'wire') || items.find((it) => kindOf(it) === 'wire'), ft);
     // Clips: gutter lines → flex clips, shingle lines → shingle tabs (wire color).
     // No line tags (older quotes) → all-in-one clips for everything.
-    const tabFt = q?.mountFt ? n(q.mountFt.shingle) + n(q.mountFt.guard) : 0; // gutter guard → shingle tabs
-    const mountSum = q?.mountFt ? n(q.mountFt.gutter) + tabFt + n(q.mountFt.magnet) : 0;
+    const tabFt = 0; // shingle / gutter guard fill as O clips now (counted with gutter below)
+    const oFt = q?.mountFt ? n(q.mountFt.gutter) + n(q.mountFt.shingle) + n(q.mountFt.guard) : 0;
+    const wTabFt = q?.mountFt ? n(q.mountFt.tab) : 0; // white shingle tabs picked on the Plan
+    const mountSum = q?.mountFt ? oFt + wTabFt + n(q.mountFt.magnet) : 0;
     if (mountSum > 0) {
       const scale = ft / mountSum; // keep clips = bulbs
       // Metal roofs → magnet clips.
+      if (wTabFt > 0) add(items.find((it) => kindOf(it) === 'clip' && /shingle tab/i.test(it.name) && /white/i.test(it.name)) || items.find((it) => kindOf(it) === 'clip' && /shingle tab/i.test(it.name)) || allInOne, wTabFt * scale);
       if (n(q.mountFt.magnet) > 0) add(items.find((it) => kindOf(it) === 'clip' && /magnet/i.test(it.name)) || allInOne, n(q.mountFt.magnet) * scale);
-      add(items.find((it) => kindOf(it) === 'clip' && /flex/i.test(it.name) && /white/i.test(it.name)) || items.find((it) => kindOf(it) === 'clip' && /flex/i.test(it.name)) || allInOne, n(q.mountFt.gutter) * scale);
+      add((items.find((it) => kindOf(it) === 'clip' && /\bo\s*clips?\b/i.test(it.name) && /white/i.test(it.name)))
+        || items.find((it) => kindOf(it) === 'clip' && /flex/i.test(it.name) && /white/i.test(it.name)) || items.find((it) => kindOf(it) === 'clip' && /flex/i.test(it.name)) || allInOne, oFt * scale);
       const tabColor = /black/i; // shingle tabs are always black
       add(items.find((it) => kindOf(it) === 'clip' && /shingle tab/i.test(it.name) && tabColor.test(it.name))
         || items.find((it) => kindOf(it) === 'clip' && /shingle tab/i.test(it.name)) || allInOne, tabFt * scale);
@@ -143,6 +148,7 @@ export function quoteMaterials(q, items) {
     } else {
       add(zipOf(q?.wire), 50);
     }
+    // Plugs: set by hand (plan lines aren't strands, so they can't be counted from the plan).
   }
   // Mini strands: wire to match (white wire → white-wire minis).
   // Mini strands (Extras): light color from the quote (multicolor → multicolor minis), wire to match.

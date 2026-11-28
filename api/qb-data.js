@@ -161,16 +161,37 @@ export default async function handler(req, res) {
     });
   }
 
+  // Everything below returns your books — owner sign-in required (or the nightly cron). Was open to anyone until 11-28.
+  const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  const isCron = !!process.env.CRON_SECRET && bearer === process.env.CRON_SECRET;
+  if (!isCron && action !== 'keepalive') { // keepalive only renews the login and returns ok/fail — no numbers
+    const { data: who } = bearer ? await supabase.auth.getUser(bearer) : { data: null };
+    if (who?.user?.user_metadata?.role !== 'owner') return res.status(401).json({ error: 'Sign in to the Hub as the owner.' });
+  }
+
   // All other actions require valid tokens
   let tokens = await getTokens(supabase);
   if (!tokens?.access_token) {
     return res.status(401).json({ error: 'QuickBooks not connected' });
   }
 
+  // Nightly keep-alive: renew the login so the 100-day window never runs out; record how it went.
+  if (action === 'keepalive') {
+    let ok = true; let msg = '';
+    try { tokens = await refreshIfNeeded(supabase, { ...tokens, expires_at: 0 }); } catch (err) { ok = false; msg = err.message; }
+    await supabase.from('app_state').update({ value: { ok, msg: msg.slice(0, 300), at: new Date().toISOString() }, updated_at: new Date().toISOString() }).eq('key', 'qb-health')
+      .then(async ({ error, count }) => { if (error || count === 0) { const { data: any } = await supabase.from('app_state').select('org_id').eq('key', 'qb-tokens').maybeSingle(); await supabase.from('app_state').upsert({ key: 'qb-health', value: { ok, msg: msg.slice(0, 300), at: new Date().toISOString() }, org_id: any?.org_id }, { onConflict: 'key' }); } });
+    return res.status(ok ? 200 : 500).json({ ok, msg });
+  }
+
   try {
     tokens = await refreshIfNeeded(supabase, tokens);
   } catch (err) {
-    return res.status(401).json({ error: 'Token refresh failed — reconnect QuickBooks', detail: err.message });
+    // Another server copy may have just renewed it (QuickBooks hands out a new refresh token each time): re-read and retry once.
+    const fresh = await getTokens(supabase);
+    if (fresh?.refresh_token && fresh.refresh_token !== tokens.refresh_token) {
+      try { tokens = await refreshIfNeeded(supabase, fresh); } catch (e2) { return res.status(401).json({ error: 'Token refresh failed — reconnect QuickBooks', detail: e2.message }); }
+    } else return res.status(401).json({ error: 'Token refresh failed — reconnect QuickBooks', detail: err.message });
   }
 
   try {
@@ -211,6 +232,13 @@ export default async function handler(req, res) {
     if (action === 'company-info') {
       const data = await qbFetch(tokens, `companyinfo/${tokens.realm_id}?minorversion=65`);
       return res.json(data);
+    }
+
+    // Just the YTD totals (HQ globe header) — one small report.
+    if (action === 'ytd') {
+      const pnl = await qbFetch(tokens, `reports/ProfitAndLoss?start_date=${startOfYear()}&end_date=${today()}&minorversion=65`);
+      const pick = (g) => Number((pnl?.Rows?.Row || []).find((r) => r.group === g)?.Summary?.ColData?.slice(-1)[0]?.value) || 0;
+      return res.json({ income: pick('Income'), net: pick('NetIncome'), from: startOfYear(), to: today() });
     }
 
     if (action === 'dashboard') {

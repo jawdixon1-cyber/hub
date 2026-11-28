@@ -158,7 +158,7 @@ export default function LightsPresentation({ share = false }) {
   const [perks, setPerks] = useState([]);
   const [bump, setBump] = useState(0); // price bump folded into the roofline price
   const [look, setLook] = useState({}); // which light color is showing on each shared-before slider
-  const [heroY, setHeroY] = useState(72); // hero photo crop (% from top) — per quote, lq-ba.heroY
+  const [heroY, setHeroY] = useState(45); // hero photo crop (% from top) — per quote, lq-ba.heroY
   const [offers, setOffers] = useState([]); // real deals: [{ id, label, amount, kind: '$'|'%', when: 'always'|'today', on }]
   // "Light up my home" → builds the Jobber quote (draft) from what they picked: plan + add-ons.
   const [jq, setJq] = useState({ state: '' });
@@ -237,7 +237,7 @@ export default function LightsPresentation({ share = false }) {
   }, [big, yes, navigate, share]);
 
   const sides = (q?.angles || []).filter((a) => a.plain);
-  const lined = sides.filter((a) => (a.lines || []).length);
+  const lined = sides.filter((a) => ['lines', 'jumps', 'outlets', 'inlines'].some((k) => (a[k] || []).length));
   const mockups = [...(q?.previews || []).map((p) => p.image).filter(Boolean), ...pairs.map((x) => x.after)];
   const hero = mockups[0] || sides[0]?.plain || '';
   // Before = the house at night with no lights (from ChatGPT) — falls back to the daytime photo.
@@ -444,7 +444,7 @@ export default function LightsPresentation({ share = false }) {
                       <span className="block text-sm font-normal text-white/70 mt-0.5 ml-7">Every bulb mapped — you see it before we start</span>
                     </li>
                     <li>
-                      🎯 Color-matched wire &amp; clips
+                      🎯 Color-matched wires
                       <span className="block text-sm font-normal text-white/70 mt-0.5 ml-7">Cleanest look from every angle</span>
                     </li>
                     <li>

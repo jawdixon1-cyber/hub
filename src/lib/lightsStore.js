@@ -15,6 +15,7 @@ export const DRAFT_ID = 'draft';
 const FOLDER_ID = 'prep-folder'; // the folder ChatGPT prep files get saved into
 const META = 'lq-meta:';
 const DATA = 'lq-data:';
+const NIGHT = 'lq-night:'; // night photo on its own small row, so it saves even when the big photos row is slow
 
 let orgId = null;
 export const setLightsOrg = (id) => { if (id) orgId = id; };
@@ -89,29 +90,39 @@ const photoSig = (q) => JSON.stringify([
   (q.angles || []).map(({ plain, marked, ai, ...rest }) => [fp(plain), fp(marked), fp(ai?.image), rest]),
   (q.previews || []).map((p) => [p.id, fp(p.image)]),
   fp(q.powerPhoto),
-  fp(q.nightPhoto),
 ]);
+const lastNight = new Map();
 
 export async function putQuote(q) {
   await localPut(q);
   if (!isCloud(q.id)) return;
   const sig = photoSig(q);
-  const rows = [{ key: META + q.id, value: metaOf(q) }];
-  if (lastPhotos.get(q.id) !== sig) rows.push({ key: DATA + q.id, value: { angles: q.angles || [], previews: q.previews || [], powerPhoto: q.powerPhoto || '', nightPhoto: q.nightPhoto || '' } });
+  // Night photo first, by itself (~300 KB) — it lands even if the big photos row below times out.
+  const nfp = fp(q.nightPhoto);
+  if (lastNight.get(q.id) !== nfp) { await upsert([{ key: NIGHT + q.id, value: { src: q.nightPhoto || '' } }]); lastNight.set(q.id, nfp); }
+  // 1) The small stuff first (materials, dates, prices, status…) — lands in a second even when photos are slow.
+  await upsert([{ key: META + q.id, value: metaOf(q) }]);
+  // 2) Photos (big) on their own. If this times out, the caller retries; the small stuff above is already safe.
+  if (lastPhotos.get(q.id) !== sig) {
+    await upsert([{ key: DATA + q.id, value: { angles: q.angles || [], previews: q.previews || [], powerPhoto: q.powerPhoto || '' } }]);
+    lastPhotos.set(q.id, sig);
+  }
   const src = coverOf(q); const cfp = fp(src);
-  if (lastCover.get(q.id) !== cfp) rows.push({ key: COVER + q.id, value: { cover: await shrink(src) } });
-  await upsert(rows);
-  lastPhotos.set(q.id, sig);
-  lastCover.set(q.id, cfp);
+  if (lastCover.get(q.id) !== cfp) { await upsert([{ key: COVER + q.id, value: { cover: await shrink(src) } }]); lastCover.set(q.id, cfp); }
 }
 
 // Every save bumps savedAt on the small meta row, so if this device's copy has the
 // same savedAt its photos are current: skip downloading the big photos row.
 const sameVersion = (local, meta) => local && meta && local.savedAt && local.savedAt === meta.savedAt && Array.isArray(local.angles);
 async function fetchPhotos(id) {
-  const { data, error } = await supabase.from('app_state').select('value').eq('key', DATA + id).maybeSingle();
+  const [{ data, error }, { data: n }] = await Promise.all([
+    supabase.from('app_state').select('value').eq('key', DATA + id).maybeSingle(),
+    supabase.from('app_state').select('value').eq('key', NIGHT + id).maybeSingle(),
+  ]);
   if (error) throw error;
-  return data?.value || {};
+  const v = data?.value || {};
+  // Older quotes keep the night photo inside the photos row.
+  return { ...v, nightPhoto: n?.value?.src || v.nightPhoto || '' };
 }
 
 export async function getQuote(id) {
@@ -125,7 +136,9 @@ export async function getQuote(id) {
     const meta = metaRow?.value;
     // This device saved newer work that never made it to the cloud (a failed upload):
     // keep it and push it up — never let the older cloud copy overwrite it.
-    if (meta && local?.savedAt && Array.isArray(local.angles) && String(local.savedAt) > String(meta.savedAt || '')) {
+    // …but never push up a copy with FEWER photos than the cloud has (an old device copy wiped 6 of Rob Dance's photos 11-27).
+    const localPhotos = (local?.angles || []).filter((a) => a.plain).length;
+    if (meta && local?.savedAt && Array.isArray(local.angles) && String(local.savedAt) > String(meta.savedAt || '') && localPhotos >= (Number(meta.sides) || 0)) {
       putQuote(local).catch((e) => console.error('[lights] re-upload of newer local copy failed', e));
       return local;
     }
@@ -134,6 +147,7 @@ export async function getQuote(id) {
       const { cover, sides, ...rest } = meta; // eslint-disable-line no-unused-vars
       const q = { ...rest, angles: photos.angles || [], previews: photos.previews || [], powerPhoto: photos.powerPhoto || '', nightPhoto: photos.nightPhoto || '' };
       lastPhotos.set(id, photoSig(q));
+      lastNight.set(id, fp(q.nightPhoto));
       localPut(q).catch(() => {});
       return q;
     }
@@ -214,11 +228,18 @@ export function listQuotes() {
   if (!listing) listing = listQuotesNow().finally(() => { setTimeout(() => { listing = null; }, 1500); });
   return listing;
 }
+// Last quote list, kept on this device (no photos) so Jobs / Quotes show right away while the fresh list loads.
+const LIST_CACHE = 'lights-quote-list-v1';
+export function cachedQuotes() {
+  try { const v = JSON.parse(localStorage.getItem(LIST_CACHE) || 'null'); return Array.isArray(v) ? v : null; } catch { return null; }
+}
 async function listQuotesNow() {
   try {
     const { data, error } = await supabase.from('app_state').select('key, value').like('key', `${META}%`);
     if (error) throw error;
-    return (data || []).map((r) => r.value).filter(Boolean).sort((a, b) => (b.savedAt || '').localeCompare(a.savedAt || ''));
+    const list = (data || []).map((r) => r.value).filter(Boolean).sort((a, b) => (b.savedAt || '').localeCompare(a.savedAt || ''));
+    try { localStorage.setItem(LIST_CACHE, JSON.stringify(list.map(({ cover, sides, ...rest }) => rest))); } catch { /* full — skip the cache */ } // eslint-disable-line no-unused-vars
+    return list;
   } catch {
     const all = await localAll();
     return (all || []).filter((q) => isCloud(q.id)).sort((a, b) => (b.savedAt || '').localeCompare(a.savedAt || ''));

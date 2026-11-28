@@ -26,11 +26,16 @@ export default function HQ({ progress = {} }) {
   const token = session?.access_token || '';
   const mount = useRef(null);
   const labelsRef = useRef(null);
-  const [globe, setGlobeState] = useState(() => { try { return localStorage.getItem('hq-globe') === '1'; } catch { return false; } });
-  const setGlobe = (on) => { setGlobeState(on); try { localStorage.setItem('hq-globe', on ? '1' : '0'); } catch { /* ignore */ } };
+  const [globe, setGlobeState] = useState(() => { try { return localStorage.getItem('hq-globe-v2') !== '0'; } catch { return true; } }); // on by default (11-28)
+  const setGlobe = (on) => { setGlobeState(on); try { localStorage.setItem('hq-globe-v2', on ? '1' : '0'); } catch { /* ignore */ } };
+  // Year-to-date revenue from QuickBooks for the globe header (owner sign-in).
+  const [ytd, setYtd] = useState(null);
+  useEffect(() => { if (!token) return; fetch('/api/qb-data?action=ytd', { headers: { Authorization: `Bearer ${token}` } }).then((r) => (r.ok ? r.json() : null)).then(setYtd).catch(() => {}); }, [token]);
   const [focus, setFocus] = useState(null); // zoomed-in country key, or null = whole globe
   const focusRef = useRef(null);
   useEffect(() => { focusRef.current = focus; }, [focus]);
+  // Escape = back out to the whole globe
+  useEffect(() => { const onKey = (e) => { if (e.key === 'Escape' && focusRef.current) setFocus(null); }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, []);
   const [leads, setLeads] = useState(null);
   const [today, setToday] = useState(null);
   const quotes = useJobberList('lights-quotes', 'quotes', true).quotes;
@@ -355,10 +360,11 @@ export default function HQ({ progress = {} }) {
         {panelBody}
       </aside>
       <div className="absolute top-4 left-5 z-10">
-        <p className="text-[11px] font-black tracking-[0.25em] text-[#00DF00]">HEY JUDE&#8217;S HQ</p>
+        <p className="text-[11px] font-black tracking-[0.25em] text-[#00DF00]">HEY JUDE&#8217;S HQ{ytd?.income ? <span className="ml-3 text-white/80">{new Date().getFullYear()} YTD <span className="text-[#00DF00]">${Math.round(ytd.income).toLocaleString('en-US')}</span></span> : null}</p>
+        {focus && <p className="text-4xl font-black uppercase tracking-[0.3em] text-white mt-1" style={{ textShadow: '0 0 18px rgba(0,223,0,.6)' }}>{COUNTRIES.find((c) => c.key === focus)?.name || focus}</p>}
         <p className="text-2xl font-black text-white">{red ? `${red} need you now` : yellow ? `${yellow} need you soon` : 'All good 🎄'}</p>
         {focus
-          ? <button onClick={() => setFocus(null)} className="mt-1 text-sm font-bold text-[#00DF00] hover:underline cursor-pointer">← Whole globe</button>
+          ? <button onClick={() => setFocus(null)} className="mt-1 text-sm font-bold text-[#00DF00] hover:underline cursor-pointer">← Whole globe <span className="text-white/40 font-normal text-xs">(Esc)</span></button>
           : <p className="text-xs text-white/50">Live from Hub · tap a country to zoom in · <button onClick={() => setGlobe(false)} className="underline cursor-pointer">hide globe</button></p>}
       </div>
       <div ref={mount} className="absolute inset-0 lg:right-[340px]" />
