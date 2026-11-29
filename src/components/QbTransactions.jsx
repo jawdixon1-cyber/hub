@@ -31,6 +31,24 @@ function parse(report) {
   return groups;
 }
 
+// Hub-only grouping (QuickBooks is untouched): ~80 accounts → a dozen buckets, with a typical
+// small-landscaping-company range as % of revenue (rough industry ranges, for gut-checking only).
+const BUCKETS = [
+  ['Income', /sales|income|revenue|rewards/i, null],
+  ['Labor', /labor|wage|payroll|adp|subcontract|employee benefit|commission/i, [30, 40]],
+  ['Materials · Christmas lights', /christmas|light ?iq/i, null],
+  ['Materials · lawn & landscape', /material|mulch|pine straw|rock|edging|seed|fertiliz|plant|sod|landfill|field suppl/i, [10, 20]],
+  ['Fuel', /fuel|gas/i, [3, 6]],
+  ['Insurance', /insurance/i, [2, 4]],
+  ['Vehicles & trailers', /vehicle|truck|trailer|wash/i, [4, 8]],
+  ['Equipment & tools', /equipment|tool/i, [3, 6]],
+  ['Software & apps', /jobber|highlevel|claude|chatgpt|grok|supabase|vercel|squarespace|wordpress|semrush|software|quo\b|twilio|coder/i, [1, 2]],
+  ['Marketing', /marketing|facebook|door hanger|yard sign|graphic|business card|referral|listing/i, [3, 6]],
+  ['Office, admin & fees', /office|legal|account|license|bank|fee|phone|shipping|postage|uniform|hiring|education|donation|general|uncategor/i, [2, 5]],
+  ['Travel & meals', /meal|hotel|airfare|taxi|ride|trip/i, [0, 1]],
+];
+const bucketOf = (name) => (BUCKETS.find(([, re]) => re.test(name)) || ['Other'])[0];
+
 export default function QbTransactions({ token }) {
   const now = new Date();
   const ranges = useMemo(() => {
@@ -62,7 +80,6 @@ export default function QbTransactions({ token }) {
   const needle = q.trim().toLowerCase();
   const shown = (data || []).map((g) => ({ ...g, tx: needle ? g.tx.filter((x) => `${x.name} ${x.memo} ${x.type} ${x.num} ${x.amount}`.toLowerCase().includes(needle)) : g.tx }))
     .filter((g) => g.tx.length);
-  const sections = [...new Set(shown.map((g) => g.section))];
 
   return (
     <div className="mt-8">
@@ -78,53 +95,67 @@ export default function QbTransactions({ token }) {
           </select>
         </div>
       </div>
-      <p className="text-xs text-muted mt-1">Same categories as QuickBooks → Profit and Loss Detail. Tap a category to see every transaction in it.</p>
+      <p className="text-xs text-muted mt-1">Your QuickBooks categories grouped into buckets (QuickBooks itself isn't changed). Green = in the typical range for a small landscaping company, red = above it, amber = below.</p>
       {err && <p className="mt-3 rounded-lg bg-red-500/10 text-red-400 px-3 py-2 text-sm">{err}</p>}
       {!err && !data && <p className="mt-3 text-sm text-muted">Loading transactions…</p>}
       {data && !shown.length && <p className="mt-3 text-sm text-muted">No transactions{needle ? ' match that search' : ''}.</p>}
-      {sections.map((sec) => {
-        const gs = shown.filter((g) => g.section === sec).sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
-        const secTotal = gs.reduce((t, g) => t + g.total, 0);
-        return (
-          <div key={sec} className="mt-4">
-            <p className="flex justify-between text-[11px] font-black uppercase tracking-[0.15em] text-tertiary px-1"><span>{sec}</span><span className="tabular-nums">{money(secTotal)}</span></p>
-            <div className="mt-1 rounded-xl border border-border-subtle bg-card divide-y divide-border-subtle overflow-hidden">
-              {gs.map((g) => {
-                const k = `${sec}/${g.account}`;
-                const isOpen = open[k] || !!needle;
-                return (
-                  <div key={k}>
-                    <button onClick={() => setOpen((o) => ({ ...o, [k]: !o[k] }))} className="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-surface-alt cursor-pointer">
-                      {isOpen ? <ChevronDown size={14} className="text-muted" /> : <ChevronRight size={14} className="text-muted" />}
-                      <span className="flex-1 text-sm font-bold text-primary">{g.account}</span>
-                      <span className="text-xs text-muted">{g.tx.length}</span>
-                      <span className="w-28 text-right text-sm font-bold text-primary tabular-nums">{money(g.total)}</span>
-                    </button>
-                    {isOpen && (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-xs">
-                          <tbody>
-                            {[...g.tx].sort((a, b) => b.date.localeCompare(a.date)).map((x, i) => (
-                              <tr key={i} className="border-t border-border-subtle">
-                                <td className="pl-9 pr-2 py-1.5 text-muted whitespace-nowrap">{x.date}</td>
-                                <td className="px-2 py-1.5 text-muted whitespace-nowrap">{x.type}{x.num ? ` #${x.num}` : ''}</td>
-                                <td className="px-2 py-1.5 text-primary font-semibold">{x.name || '—'}</td>
-                                <td className="px-2 py-1.5 text-secondary max-w-xs truncate" title={x.memo}>{x.memo}</td>
-                                <td className="px-2 py-1.5 text-muted whitespace-nowrap" title="Paid from / to">{x.split}</td>
-                                <td className="pl-2 pr-3 py-1.5 text-right text-primary tabular-nums whitespace-nowrap">{money(x.amount)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+      {(() => {
+        const income = shown.filter((g) => bucketOf(g.account) === 'Income').reduce((t, g) => t + g.total, 0);
+        const names = [...BUCKETS.map((b) => b[0]), 'Other'].filter((n) => shown.some((g) => bucketOf(g.account) === n));
+        return names.map((bn) => {
+          const gs = shown.filter((g) => bucketOf(g.account) === bn).sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
+          const tot = gs.reduce((t, g) => t + g.total, 0);
+          const bench = (BUCKETS.find((b) => b[0] === bn) || [])[2];
+          const p = income > 0 && bn !== 'Income' ? (tot / income) * 100 : null;
+          const tone = !bench || p == null ? 'text-muted' : p > bench[1] ? 'text-red-400' : p < bench[0] ? 'text-amber-400' : 'text-emerald-400';
+          const bk = `b/${bn}`;
+          return (
+            <div key={bn} className="mt-3 rounded-xl border border-border-subtle bg-card overflow-hidden">
+              <button onClick={() => setOpen((o) => ({ ...o, [bk]: !o[bk] }))} className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-surface-alt cursor-pointer">
+                {open[bk] || needle ? <ChevronDown size={16} className="text-muted" /> : <ChevronRight size={16} className="text-muted" />}
+                <span className="flex-1 text-base font-black text-primary">{bn}</span>
+                {p != null && <span className={`text-xs font-bold ${tone}`}>{p.toFixed(1)}% of revenue{bench ? ` · typical ${bench[0]}–${bench[1]}%` : ''}</span>}
+                <span className="w-32 text-right text-base font-black text-primary tabular-nums">{money(tot)}</span>
+              </button>
+              {(open[bk] || needle) && (
+                <div className="divide-y divide-border-subtle border-t border-border-subtle">
+                  {gs.map((g) => {
+                    const k = `${bn}/${g.account}`;
+                    const isOpen = open[k] || !!needle;
+                    return (
+                      <div key={k}>
+                        <button onClick={() => setOpen((o) => ({ ...o, [k]: !o[k] }))} className="w-full flex items-center gap-2 pl-10 pr-4 py-2 text-left hover:bg-surface-alt cursor-pointer">
+                          {isOpen ? <ChevronDown size={13} className="text-muted" /> : <ChevronRight size={13} className="text-muted" />}
+                          <span className="flex-1 text-sm font-semibold text-secondary">{g.account}</span>
+                          <span className="text-xs text-muted">{g.tx.length}</span>
+                          <span className="w-28 text-right text-sm text-primary tabular-nums">{money(g.total)}</span>
+                        </button>
+                        {isOpen && (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-xs">
+                              <tbody>
+                                {[...g.tx].sort((a, b) => b.date.localeCompare(a.date)).map((x, i) => (
+                                  <tr key={i} className="border-t border-border-subtle">
+                                    <td className="pl-16 pr-2 py-1.5 text-muted whitespace-nowrap">{x.date}</td>
+                                    <td className="px-2 py-1.5 text-primary font-semibold">{x.name || '—'}</td>
+                                    <td className="px-2 py-1.5 text-secondary max-w-xs truncate" title={x.memo}>{x.memo}</td>
+                                    <td className="px-2 py-1.5 text-muted whitespace-nowrap" title="Paid from / to">{x.split}</td>
+                                    <td className="pl-2 pr-4 py-1.5 text-right text-primary tabular-nums whitespace-nowrap">{money(x.amount)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          </div>
-        );
-      })}
+          );
+        });
+      })()}
     </div>
   );
 }
