@@ -88,6 +88,18 @@ async function qbFetch(tokens, endpoint) {
   return res.json();
 }
 
+async function qbPost(tokens, endpoint, body) {
+  const baseUrl = process.env.QB_SANDBOX === 'true' ? 'https://sandbox-quickbooks.api.intuit.com' : 'https://quickbooks.api.intuit.com';
+  const res = await fetch(`${baseUrl}/v3/company/${tokens.realm_id}/${endpoint}${endpoint.includes('?') ? '&' : '?'}minorversion=65`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j?.Fault?.Error?.[0]?.Detail || j?.Fault?.Error?.[0]?.Message || `QB API error ${res.status}`);
+  return j;
+}
+
 // Date helpers
 function startOfYear() {
   return `${new Date().getFullYear()}-01-01`;
@@ -211,9 +223,112 @@ export default async function handler(req, res) {
       return res.json(data);
     }
 
+    // Move one transaction to another category, in QuickBooks itself (the Hub P&L's "Fix in QuickBooks" button).
+    // Body: { type: 'Expense'|'Check'|..., id, from: 'old category name', to: 'new category name' }. Owner only (checked above). Logged to app_state qb-changes.
+    if (action === 'recategorize' && req.method === 'POST') {
+      const { type, id, from, to } = req.body || {};
+      const ENT = { Expense: ['purchase', 'Purchase'], Check: ['purchase', 'Purchase'], 'Credit Card Credit': ['purchase', 'Purchase'], 'Credit Card Expense': ['purchase', 'Purchase'], Bill: ['bill', 'Bill'], 'Journal Entry': ['journalentry', 'JournalEntry'], Deposit: ['deposit', 'Deposit'], 'Vendor Credit': ['vendorcredit', 'VendorCredit'] };
+      const [ent, key] = ENT[type] || [];
+      if (!ent || !/^\d+$/.test(String(id || '')) || !to) return res.status(400).json({ error: 'Need type, id and to.' });
+      const q = (sql) => qbFetch(tokens, `query?query=${encodeURIComponent(sql)}&minorversion=65`).then((d) => d.QueryResponse?.Account || []);
+      const safe = String(to).replace(/'/g, "\\'");
+      const hits = [...await q(`SELECT * FROM Account WHERE FullyQualifiedName = '${safe}'`), ...await q(`SELECT * FROM Account WHERE Name = '${safe}' AND Active = true`)];
+      const target = [...new Map(hits.map((a) => [a.Id, a])).values()];
+      if (target.length !== 1) return res.status(400).json({ error: target.length ? `More than one category named "${to}".` : `No category named "${to}".` });
+      const o = (await qbFetch(tokens, `${ent}/${id}?minorversion=65`))[key];
+      const fromName = String(from || '').replace(/ \(deleted\)$/, '');
+      let n = 0; const was = [];
+      for (const l of o.Line || []) for (const d of [l.AccountBasedExpenseLineDetail, l.JournalEntryLineDetail, l.DepositLineDetail]) {
+        const nm = String(d?.AccountRef?.name || '').replace(/ \(deleted\)$/, '');
+        if (d?.AccountRef && (!fromName || nm === fromName || nm.endsWith(`:${fromName}`))) { was.push(d.AccountRef.name); d.AccountRef = { value: target[0].Id }; n += 1; }
+      }
+      if (!n) return res.status(409).json({ error: `Couldn't find a "${from}" line on that transaction.` });
+      try { await qbPost(tokens, ent, o); } catch (e) { return res.status(422).json({ error: e.message.includes('deleted') ? 'QuickBooks won\u2019t edit this one: it was paid from a deleted account. Fix "Paid from" in QuickBooks first.' : e.message }); }
+      const entry = { at: new Date().toISOString(), type, id, date: o.TxnDate, amount: o.TotalAmt, from: was.join(', '), to: target[0].FullyQualifiedName };
+      const { data: logRow } = await supabase.from('app_state').select('value, org_id').eq('key', 'qb-changes').maybeSingle();
+      const { data: anyRow } = logRow ? { data: logRow } : await supabase.from('app_state').select('org_id').eq('key', 'qb-tokens').maybeSingle();
+      await supabase.from('app_state').upsert({ key: 'qb-changes', value: [...(logRow?.value || []), entry].slice(-500), org_id: anyRow?.org_id }, { onConflict: 'key' });
+      return res.json({ ok: true, ...entry });
+    }
+
+    // Monthly overhead: what the business costs each month before crew wages/materials.
+    // Average of the last 3 full months: every Expenses category + Fuel + other expenses, plus loan payments and owner draws.
+    if (action === 'overhead') {
+      const now = new Date();
+      const N = 12; // average over the last 12 full months so one-time bills (registration, tires) are spread out
+      const s = new Date(now.getFullYear(), now.getMonth() - N, 1);
+      const e = new Date(now.getFullYear(), now.getMonth(), 0);
+      const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const start = ymd(s); const end = ymd(e);
+      const pl = await qbFetch(tokens, `reports/ProfitAndLoss?start_date=${start}&end_date=${end}&minorversion=65`);
+      const lines = [];
+      for (const sec of pl.Rows?.Row || []) {
+        const group = sec.group;
+        if (!['COGS', 'Expenses', 'OtherExpenses'].includes(group)) continue;
+        for (const row of sec.Rows?.Row || []) {
+          const name = row.Header?.ColData?.[0]?.value || row.ColData?.[0]?.value || '';
+          const total = Number(row.Summary?.ColData?.[1]?.value ?? row.ColData?.[1]?.value) || 0;
+          if (group === 'COGS' && !/fuel/i.test(name)) continue; // job costs scale with work; only fuel is a steady monthly cost
+          if (total) lines.push({ name, monthly: total / N, total, months: N });
+        }
+      }
+      // Loan payments + owner draws come from the balance sheet side (liability + equity accounts).
+      const acc = await qbFetch(tokens, `query?query=${encodeURIComponent("SELECT * FROM Account WHERE AccountType IN ('Other Current Liability','Long Term Liability','Equity') MAXRESULTS 200")}&minorversion=65`).then((d) => d.QueryResponse?.Account || []);
+      const loanIds = acc.filter((a) => /loan|line of credit|lines of credit|n\/p/i.test(a.Name)).map((a) => a.Id);
+      const drawIds = acc.filter((a) => /owner.*draw/i.test(a.Name)).map((a) => a.Id);
+      const sumPaid = async (ids, from = start) => {
+        if (!ids.length) return 0;
+        const r = await qbFetch(tokens, `reports/GeneralLedger?start_date=${from}&end_date=${end}&account=${ids.join(',')}&columns=tx_date,subt_nat_amount&minorversion=65`);
+        let t = 0;
+        const walk = (rows) => { for (const row of rows || []) { const c = row.ColData; if (c && /^\d{4}-/.test(c[0]?.value || '')) { const v = Number(c[1]?.value) || 0; if (v < 0) t += -v; } if (row.Rows) walk(row.Rows.Row); } };
+        walk(r.Rows?.Row);
+        return t;
+      };
+      // Loan: what you pay now (last full month), since a loan that started mid-year would average low.
+      const lastMonth = ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+      const [loan, draws] = await Promise.all([sumPaid(loanIds, lastMonth), sumPaid(drawIds)]);
+      if (loan) lines.push({ name: 'Loan payments', monthly: loan, total: loan, months: 1, how: 'What you paid on loans last month (your current payment)' });
+      if (draws) lines.push({ name: 'Your pay (owner draws)', monthly: draws / N, total: draws, months: N, how: 'Money moved to your personal account or paid for personal stuff' });
+      // Equipment fund: everything you own (fixed assets) spread over 5 years, so prices pay for the next truck/mower
+      // whether or not it was financed.
+      const fixed = await qbFetch(tokens, `query?query=${encodeURIComponent("SELECT * FROM Account WHERE AccountType = 'Fixed Asset' MAXRESULTS 200")}&minorversion=65`).then((d) => d.QueryResponse?.Account || []);
+      // Trucks are priced like a normal truck payment on the page (editable), everything else = cost ÷ 5 years.
+      const isTruck = (a) => /truck/i.test(a.FullyQualifiedName || a.Name);
+      const trucksOwned = fixed.filter(isTruck).reduce((t, a) => t + (Number(a.CurrentBalance) || 0), 0);
+      const otherOwned = fixed.filter((a) => !isTruck(a)).reduce((t, a) => t + (Number(a.CurrentBalance) || 0), 0); // each account's own balance (subs not double-counted)
+      if (otherOwned > 0) lines.push({ name: 'Equipment fund', monthly: otherOwned / 60, total: otherOwned, months: 60, how: 'Mowers, trailer, aerator, etc. spread over 5 years, so your prices pay for the next ones' });
+      lines.sort((a, b) => b.monthly - a.monthly);
+      return res.json({ start, end, months: N, lines, trucksOwned });
+    }
+
+    // "Where the money went" drill-down: this year's equipment purchases (fixed assets) and owner draws.
+    if (action === 'money-detail') {
+      const year = /^\d{4}$/.test(req.query.year || '') ? req.query.year : today().slice(0, 4);
+      const acc = await qbFetch(tokens, `query?query=${encodeURIComponent("SELECT * FROM Account WHERE AccountType IN ('Fixed Asset','Equity') MAXRESULTS 200")}&minorversion=65`).then((d) => d.QueryResponse?.Account || []);
+      const ids = acc.filter((a) => a.AccountType === 'Fixed Asset' || /owner.*draw/i.test(a.Name)).map((a) => a.Id);
+      if (!ids.length) return res.json({ equipment: [], draws: [] });
+      const r = await qbFetch(tokens, `reports/GeneralLedger?start_date=${year}-01-01&end_date=${today()}&account=${ids.join(',')}&columns=tx_date,txn_type,name,memo,subt_nat_amount&minorversion=65`);
+      const out = { equipment: [], draws: [] };
+      const walk = (rows, section) => {
+        for (const row of rows || []) {
+          const s = row.Header?.ColData?.[0]?.value || section;
+          const c = row.ColData?.map((x) => x.value);
+          if (c && /^\d{4}-\d{2}-\d{2}$/.test(c[0])) {
+            const item = { date: c[0], name: c[2] || '', memo: (c[3] || '').replace(/\s+/g, ' ').trim(), amount: Number(c[4]) || 0, account: s };
+            if (/owner.*draw/i.test(s)) out.draws.push({ ...item, amount: -item.amount });
+            else out.equipment.push(item);
+          }
+          if (row.Rows) walk(row.Rows.Row, s);
+        }
+      };
+      walk(r.Rows?.Row, '');
+      return res.json(out);
+    }
+
     if (action === 'balance-sheet') {
-      const asOf = req.query.asOf || today();
-      const data = await qbFetch(tokens, `reports/BalanceSheet?date_macro=This Fiscal Year-to-date&minorversion=65`);
+      // ?asOf=YYYY-MM-DD → balances on that date (default: today).
+      const asOf = /^\d{4}-\d{2}-\d{2}$/.test(req.query.asOf || '') ? req.query.asOf : today();
+      const data = await qbFetch(tokens, `reports/BalanceSheet?start_date=${asOf.slice(0, 4)}-01-01&end_date=${asOf}&minorversion=65`);
       return res.json(data);
     }
 

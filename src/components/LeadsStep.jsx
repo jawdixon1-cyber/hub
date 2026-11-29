@@ -1,7 +1,8 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, MessageSquare, ExternalLink, X, Check, Copy } from 'lucide-react';
 import { listQuals, saveQual, newToken, rangeUrl, photosText, rangeText, QUAL_SERVICES } from '../lib/qualify';
-import { listEstimates } from '../lib/lightsEstimate';
+import { listEstimates, toJpeg, fileToDataUrl } from '../lib/lightsEstimate';
+import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 
 // Leads you're working: Jobber requests + quotes, sorted into what needs you.
@@ -181,6 +182,18 @@ function AssessCalendar({ items }) {
   );
 }
 
+// ChatGPT prompt to turn a client's photo into a realistic "after" (same photo, job done).
+function cleanupPrompt(service, disposal) {
+  const keep = 'Keep everything else exactly the same: same camera angle, framing, lighting, time of day, house, trees, cars, fences, sidewalk and driveway. Do not add, remove or move anything else. Photorealistic, like a real photo taken right after the job, not a render.';
+  if (/bush|hedge|shrub/i.test(service)) {
+    return `Edit this photo to show it right after a professional bush trimming. Trim every bush and hedge into neat, clean, natural shapes with crisp edges, and remove the clippings so beds and lawn are clean. ${keep}`;
+  }
+  const pile = disposal === 'curb'
+    ? 'Rake the leaves into one neat, tidy pile at the curb by the street, ready for city pickup.'
+    : 'Remove the leaves completely from the property (hauled away), with no piles left.';
+  return `Edit this photo to show it right after a professional leaf cleanup. Clear all the fallen leaves off the lawn, out of the flower beds, and off the driveway, walkways and patio, so the grass and beds look clean and the hard surfaces look freshly blown off. ${pile} Leave the leaves that are still on the trees. ${keep}`;
+}
+
 // Qualify one request: ask for photos, then send a rough price range (/range/:token). Lights use the lights estimate builder.
 function QualifyModal({ req, qual, orgId, onClose, onSaved }) {
   const first = String(req.client || '').trim().split(/\s+/)[0];
@@ -194,6 +207,15 @@ function QualifyModal({ req, qual, orgId, onClose, onSaved }) {
   const [err, setErr] = useState('');
   const [copied, setCopied] = useState('');
   const [saved, setSaved] = useState(qual?.stage === 'sent' ? qual : null);
+  // Per-client page photos (optional): top photo, before, after. New picks are data URLs until saved;
+  // saved ones load from /api/app-state?key=range-page&qimg=<token>&which=<k>. '' = removed.
+  const [pics, setPics] = useState({});
+  const [over, setOver] = useState('');
+  const picUrl = (k) => (k in pics ? pics[k] : qual?.token && qual?.imgs?.[k] ? `/api/app-state?key=range-page&qimg=${encodeURIComponent(qual.token)}&which=${k}&v=${encodeURIComponent(qual.imgs[k])}` : '');
+  const pickPic = async (k, file) => {
+    if (!file || !file.type?.startsWith('image/')) return;
+    try { setPics((m) => ({ ...m, [k]: '' })); const src = await toJpeg(await fileToDataUrl(file), 1600); setPics((m) => ({ ...m, [k]: src })); } catch (e) { setErr(e.message); }
+  };
   const base = { requestId: req.id, client: req.client, phone: req.phone || '', street: req.street || '', title: req.title || '', requestCreatedAt: req.createdAt, ...(qual || {}), service, disposal };
   const openQuo = () => { if (req.phone) window.location.href = `openphone://message?number=${encodeURIComponent(`+1${String(req.phone).replace(/\D/g, '').slice(-10)}`)}`; };
   const copy = async (text, tag) => { try { await navigator.clipboard.writeText(text); setCopied(tag); } catch { setErr('Could not copy. Select the text and copy it.'); } };
@@ -209,7 +231,18 @@ function QualifyModal({ req, qual, orgId, onClose, onSaved }) {
     if (!(lo > 0 && hi >= lo)) { setErr('Enter a low and high price (high ≥ low).'); return; }
     setBusy(true); setErr('');
     try {
-      const v = await saveQual({ ...base, stage: 'sent', low: lo, high: hi, note: note.trim(), token: qual?.token || newToken(), sentAt: qual?.sentAt || new Date().toISOString(), answer: qual?.answer?.by === 'client' ? qual.answer : null }, orgId);
+      const tk = qual?.token || newToken();
+      // Photos first (own app_state rows so the lead list stays light), then the record with their stamps.
+      const imgs = { ...(qual?.imgs || {}) };
+      for (const [k, src] of Object.entries(pics)) {
+        if (src) {
+          const { error } = await supabase.from('app_state').upsert({ key: `range-img:${tk}:${k}`, value: { src }, ...(orgId ? { org_id: orgId } : {}) }, { onConflict: 'key' });
+          if (error) throw new Error(`Could not save the ${k} photo: ${error.message}`);
+          imgs[k] = String(Date.now());
+        } else delete imgs[k];
+      }
+      const v = await saveQual({ ...base, stage: 'sent', low: lo, high: hi, note: note.trim(), token: tk, imgs, sentAt: qual?.sentAt || new Date().toISOString(), answer: qual?.answer?.by === 'client' ? qual.answer : null }, orgId);
+      setPics({});
       setSaved(v); onSaved(v);
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   };
@@ -241,6 +274,32 @@ function QualifyModal({ req, qual, orgId, onClose, onSaved }) {
               {[['haul', 'Hauled away'], ['curb', 'Piled at curb']].map(([k, l]) => <button key={k} onClick={() => setDisposal(k)} className={`flex-1 rounded-lg border px-2 py-1.5 cursor-pointer ${disposal === k ? 'border-brand text-primary bg-surface-alt' : 'border-card-border text-muted'}`}>{l}</button>)}
             </div>
           )}
+          <div>
+            <p className="text-xs font-bold text-muted">Photos on their page (optional · drag in or click)</p>
+            <div className="grid grid-cols-3 gap-2 mt-1">
+              {[['top', 'Top photo'], ['before', 'Before'], ['after', 'After']].map(([k, label]) => {
+                const url = picUrl(k);
+                return (
+                  <div key={k} className="space-y-1">
+                    <label onDragOver={(e) => { e.preventDefault(); setOver(k); }} onDragLeave={() => setOver('')} onDrop={(e) => { e.preventDefault(); setOver(''); pickPic(k, [...(e.dataTransfer?.files || [])].find((f) => f.type.startsWith('image/'))); }}
+                      className={`block aspect-[4/3] rounded-lg overflow-hidden cursor-pointer border-2 ${over === k ? 'border-brand bg-surface-alt' : url ? 'border-transparent' : 'border-dashed border-card-border bg-surface-alt'}`}>
+                      {url ? <img src={url} alt="" className="w-full h-full object-cover" /> : <span className="h-full flex items-center justify-center text-center px-1 text-[11px] text-muted">{label}<br />drop here</span>}
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => pickPic(k, e.target.files?.[0])} />
+                    </label>
+                    <p className="flex justify-between text-[11px]"><span className="font-bold text-primary">{label}</span>{url && <button onClick={() => setPics((m) => ({ ...m, [k]: '' }))} className="text-muted hover:text-rose-500 cursor-pointer">Remove</button>}</p>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-muted mt-1">Empty boxes use your Page template photos. Before + After both needed for the slider.</p>
+            <div className="mt-2 rounded-lg bg-surface-alt p-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-bold text-primary">ChatGPT prompt: make the After from their photo</p>
+                <button onClick={() => copy(cleanupPrompt(service, disposal), 'prompt')} className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-600 dark:text-sky-400 cursor-pointer"><Copy size={11} />{copied === 'prompt' ? 'Copied ✓' : 'Copy prompt'}</button>
+              </div>
+              <p className="text-[11px] text-muted mt-0.5">Paste it in ChatGPT with their photo, then drag the result into After.</p>
+            </div>
+          </div>
           <label className="block text-xs font-bold text-muted">Note on their page (optional)<textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={`${inp} mt-1`} placeholder="e.g. Includes front + back yard and beds, hauled away." /></label>
           <button disabled={busy} onClick={sendRange} className="w-full rounded-lg bg-brand px-3 py-2 text-sm font-black text-white hover:brightness-110 cursor-pointer disabled:opacity-50">{saved ? 'Save range' : 'Make their range page'}</button>
           {saved?.token && (

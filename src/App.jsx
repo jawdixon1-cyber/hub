@@ -1045,7 +1045,8 @@ function AppShell() {
           <img src={'https://assets.cdn.filesafe.space/Umlo2UnfqbijiGqNU6g2/media/6a0c9c767f72486315221b19.png'} alt="Hey Jude's Lawn Care" className={`shrink-0 ${sidebarCollapsed ? 'h-10 w-10 object-contain' : 'h-10'}`} />
         </div>
 
-        {renderSidebarNav(sidebarCollapsed)}
+        {/* Collapsed = just the logo + expand arrow (no icon column; it was distracting). */}
+        {sidebarCollapsed ? <div className="flex-1" /> : renderSidebarNav(false)}
 
         {/* Profile (non-owner only — owner uses the top-right gear menu) */}
         {!ownerMode && (

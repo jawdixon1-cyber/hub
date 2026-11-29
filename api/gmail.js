@@ -407,6 +407,34 @@ async function handleSend(req, res, db) {
   res.json({ ok: true, id: sent.id });
 }
 
+// Receipt check for the P&L "Fix in QuickBooks" box: find the email receipt for each purchase
+// (same amount, within a few days) in the work Gmail and pull out what was bought.
+// Body: { items: [{ key, date: 'YYYY-MM-DD', amount }] } → { results: { [key]: { found, subject, from, date, items[], url } } }
+async function handleReceiptCheck(req, res, db) {
+  const { data } = await db.from('app_state').select('key').like('key', `${ACCT}%`);
+  const accounts = (data || []).map((r) => r.key.slice(ACCT.length));
+  const account = accounts.find((a) => !/gmail\.com$/i.test(a)) || accounts[0];
+  if (!account) return res.status(400).json({ error: 'Connect your work Gmail in the Hub first (Connections).' });
+  const items = (Array.isArray(req.body?.items) ? req.body.items : []).slice(0, 40);
+  const day = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10).replace(/-/g, '/'); };
+  const NAV = /^(TOOLS|BATHROOM|DAILY DEALS|APPLIANCES|MY ACCOUNT|CONTACT US|FIND A STORE|PRIVACY|ORDER|SUBTOTAL|TOTAL|TAX|PAYMENT|QTY|ITEM|SHIPPING|BILLING|RETURN)/i;
+  const out = {};
+  await pool(items, 4, async (it) => {
+    const amt = Math.abs(Number(it.amount) || 0).toFixed(2);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(it.date)) || amt === '0.00') { out[it.key] = { found: false }; return; }
+    const q = `"${amt}" after:${day(it.date, -4)} before:${day(it.date, 4)} -in:sent`;
+    const { messages = [] } = await gmail(db, account, `/messages?maxResults=3&q=${encodeURIComponent(q)}`);
+    if (!messages.length) { out[it.key] = { found: false }; return; }
+    const m = await gmail(db, account, `/messages/${messages[0].id}?format=full`);
+    const text = bodyText(m.payload) || '';
+    const lines = text.split(/\n|\|/).map((l) => l.trim()).filter(Boolean);
+    // Product lines: shouty item names (Lowe's/Home Depot style) or "Name × qty" (Shopify style).
+    const prod = lines.filter((l) => (/^[A-Z0-9][A-Z0-9 \-'".&/,#]{6,60}$/.test(l) && /[A-Z]{3}/.test(l) && !NAV.test(l)) || /\s×\s\d/.test(l)).slice(0, 4);
+    out[it.key] = { found: true, subject: header(m, 'Subject'), from: nameOf(header(m, 'From')), date: new Date(Number(m.internalDate)).toISOString().slice(0, 10), items: prod.map((x) => x.slice(0, 80)), url: `https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#all/${m.threadId}` };
+  });
+  res.json({ results: out });
+}
+
 export default async function handler(req, res) {
   const db = getSupabaseAdmin();
   const isCallback = String(req.originalUrl || req.url || '').startsWith('/api/gmail-callback') || req.query?.action === 'callback';
@@ -423,6 +451,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'account required' });
     }
     if (action === 'accounts' && req.method === 'GET') return await handleAccounts(req, res, db);
+    if (action === 'receipt-check' && req.method === 'POST') return await handleReceiptCheck(req, res, db);
     if (action === 'connect' && req.method === 'GET') return await handleConnect(req, res, db, who.user);
     if (isPersonal(account)) {
       if (action === 'inbox' && req.method === 'GET') {

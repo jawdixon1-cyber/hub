@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { TrendingUp } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import QbTransactions from '../components/QbTransactions';
+import MoneyStory from '../components/MoneyStory';
+import Overhead from '../components/Overhead';
 
 // P&L straight from QuickBooks (Profit & Loss report, by month, accrual).
 // This year vs last year, month by month.
@@ -24,9 +26,11 @@ function findRow(rows, name) {
 export default function PnL() {
   const { session } = useAuth();
   const token = session?.access_token || '';
-  const [report, setReport] = useState(null);
+  // Last report shows instantly (cached in this browser), then refreshes from QuickBooks.
+  const [report, setReport] = useState(() => { try { return JSON.parse(localStorage.getItem('pnl-report') || 'null'); } catch { return null; } });
   const [error, setError] = useState('');
   const [hover, setHover] = useState(null);
+  const [showMonths, setShowMonths] = useState(false);
   const now = new Date();
   const year = now.getFullYear();
   const thisMonth = now.getMonth();
@@ -37,7 +41,11 @@ export default function PnL() {
     // Owner sign-in is required for QuickBooks data (since 11-28), so send the login token.
     fetch(`/api/qb-data?action=profit-and-loss&startDate=${year - 1}-01-01&endDate=${end}&by=Month`, { headers: { Authorization: `Bearer ${token}` } })
       .then((r) => r.json())
-      .then((d) => (d.error ? setError(d.error) : setReport(d)))
+      .then((d) => {
+        if (d.error) return setError(d.error);
+        setReport(d);
+        try { localStorage.setItem('pnl-report', JSON.stringify(d)); } catch { /* storage full or blocked */ }
+      })
       .catch(() => setError('Could not reach QuickBooks'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
@@ -70,17 +78,20 @@ export default function PnL() {
     return {
       rev: sum('now', 'rev'), lastRev: sum('last', 'rev'),
       net: sum('now', 'net'), lastNet: sum('last', 'net'),
+      gross: sum('now', 'gross'),
       avg: withNow.length ? withNow.reduce((t, m) => t + m.now.rev, 0) / withNow.length : 0,
       best,
     };
   }, [months, thisMonth]);
 
   const max = months ? Math.max(1, ...months.flatMap((m) => [m.now?.rev || 0, m.last?.rev || 0])) : 1;
-  const cur = months?.[thisMonth];
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-6">
-      <h1 className="text-2xl font-black text-primary flex items-center gap-2"><TrendingUp size={22} /> P&amp;L</h1>
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="text-2xl font-black text-primary flex items-center gap-2"><TrendingUp size={22} /> P&amp;L</h1>
+        <a href="https://qbo.intuit.com/app/homepage" target="_blank" rel="noopener noreferrer" className="rounded-lg bg-[#2CA01C] px-3 py-1.5 text-sm font-bold text-white hover:brightness-110">Account ↗</a>
+      </div>
       <p className="text-sm text-tertiary mt-1">From QuickBooks · revenue and profit by month, {year} vs {year - 1}</p>
 
       {error && (
@@ -91,28 +102,33 @@ export default function PnL() {
       {!error && !months && <p className="mt-6 text-sm text-muted">Loading QuickBooks…</p>}
 
       {months && totals && (
-        <>
-          {/* Headline numbers */}
-          <div className="grid gap-3 mt-5 grid-cols-2 lg:grid-cols-4">
-            {[
-              ['Revenue this year', money(totals.rev), pct(totals.rev, totals.lastRev), `${money(totals.lastRev)} same time last year`],
-              ['Net profit this year', money(totals.net), null, `${totals.rev > 0 ? Math.round((totals.net / totals.rev) * 100) : 0}% of revenue · last year ${money(totals.lastNet)}`],
-              [`${MONTHS[thisMonth]} so far`, money(cur?.now?.rev), pct(cur?.now?.rev || 0, cur?.last?.rev || 0), `${money(cur?.last?.rev)} all of ${MONTHS[thisMonth]} last year`],
-              ['Avg month', money(totals.avg), null, totals.best ? `Best: ${totals.best.month} ${money(totals.best.now.rev)}` : ''],
-            ].map(([label, big, change, sub]) => (
-              <div key={label} className="rounded-xl border border-border-subtle bg-card p-4">
-                <p className="text-xs text-tertiary">{label}</p>
-                <p className="text-2xl font-black text-primary mt-1 tabular-nums">{big}</p>
-                {change != null && (
-                  <p className={`text-xs font-bold mt-0.5 ${change >= 0 ? 'text-emerald-500' : 'text-red-400'}`}>{change >= 0 ? '▲' : '▼'} {Math.abs(change)}% vs last year</p>
-                )}
-                <p className="text-xs text-muted mt-0.5">{sub}</p>
+        <section className="rounded-2xl border border-border-subtle bg-card p-4 sm:p-5 mt-5">
+          <h2 className="text-2xl font-black text-primary">Overview ({year})</h2>
+          {/* The 3 numbers that matter */}
+          {(() => {
+            const gp = totals.rev > 0 ? Math.round((totals.gross / totals.rev) * 100) : 0;
+            const np = totals.rev > 0 ? Math.round((totals.net / totals.rev) * 100) : 0;
+            const revChange = pct(totals.rev, totals.lastRev);
+            const cards = [
+              ['Revenue', money(totals.rev), revChange != null ? `${revChange >= 0 ? '▲' : '▼'} ${Math.abs(revChange)}% vs last year` : '', revChange >= 0 ? 'text-emerald-500' : 'text-red-400'],
+              ['Gross profit', `${gp}%`, `${money(totals.gross)} · goal 40–50%`, gp >= 40 ? 'text-emerald-500' : 'text-amber-500'],
+              ['Net profit', `${np}%`, `${money(totals.net)} · goal 15–20%`, np >= 15 ? 'text-emerald-500' : 'text-amber-500'],
+            ];
+            return (
+              <div className="grid gap-3 mt-4 grid-cols-3">
+                {cards.map(([label, big, sub, color]) => (
+                  <div key={label} className="rounded-xl bg-surface-alt/40 p-3 sm:p-4">
+                    <p className="text-xs text-tertiary">{label} ({year})</p>
+                    <p className="text-xl sm:text-2xl font-black text-primary mt-1 tabular-nums">{big}</p>
+                    <p className={`text-xs font-bold mt-0.5 ${color}`}>{sub}</p>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            );
+          })()}
 
           {/* Revenue by month: this year vs last year */}
-          <div className="rounded-xl border border-border-subtle bg-card p-4 mt-4">
+          <div className="mt-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-bold text-primary">Revenue by month</p>
               <div className="flex items-center gap-4 text-xs text-secondary">
@@ -157,8 +173,9 @@ export default function PnL() {
             </div>
           </div>
 
-          {/* Month table */}
-          <div className="rounded-xl border border-border-subtle bg-card mt-4 overflow-x-auto">
+          {/* Month table (hidden until asked) */}
+          <button type="button" onClick={() => setShowMonths((v) => !v)} className="mt-4 text-sm font-semibold text-emerald-500 hover:underline">{showMonths ? 'Hide months' : 'Show month by month'}</button>
+          {showMonths && <div className="rounded-xl border border-border-subtle mt-2 overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-xs text-tertiary text-right">
@@ -187,10 +204,20 @@ export default function PnL() {
               </tbody>
             </table>
           </div>
+          }
           <p className="text-[11px] text-muted mt-2">Accrual basis: revenue counts when it's invoiced, not when it's paid. Matches QuickBooks → Reports → Profit and Loss.</p>
-        </>
+        </section>
       )}
       {!error && <QbTransactions token={token} />}
+      {!error && <MoneyStory token={token} netProfit={totals?.net ?? null} />}
+
+      {/* Separate section: running costs + pricing (not part of the books view above) */}
+      {!error && (
+        <div className="mt-12 pt-8 border-t-2 border-border-subtle">
+          <p className="text-xs font-black uppercase tracking-[0.15em] text-tertiary">Pricing</p>
+          <Overhead token={token} />
+        </div>
+      )}
     </div>
   );
 }
