@@ -437,6 +437,233 @@ function reorderEstimateSections(html) {
   void more; // "We light more than rooflines" chips: cut (11-25)
   return html.slice(0, at[0]) + [proof, jobs, contrast, hook, close, meet, plans, faq].join('\n') + html.slice(at[at.length - 1]);
 }
+// ── /range/<token>: a client's rough price range (Qualifications). They tap whether it works →
+// qual:<requestId>.answer (yes = qualified). Opens are counted in .views. No login.
+// Page content per service comes from Page templates (app_state range-templates; photos in range-tpl-img:<slug>),
+// falling back to RANGE_DEFAULTS below.
+const rangeSlug = (svc) => String(svc || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const RANGE_DEFAULTS = {
+  'Leaf cleanup': {
+    photoUrl: '/qual/leaf.webp', photoAlt: 'A Rock Hill lawn after a Hey Jude’s leaf cleanup',
+    included: ['Leaves cleared off your lawn', 'Beds cleared out', 'Driveway, walkways & patio blown clean'], disposal: true,
+    reviews: [
+      { name: 'Craig K.', text: 'Jude was quick to respond to our request for a quote and delivered it within a few days… The communication was more than I expected.' },
+      { name: 'Karin F.', text: 'The owner, Jude, is easy to work with and clearly cares about his customers and doing quality work.' },
+      { name: 'Josh L.', text: 'He was very responsive and communicative, highly recommend this company.' },
+    ],
+    sections: [
+      { title: 'How it works', text: '1. Tap “Yes, that works” below. No commitment yet.\n2. We confirm your exact price. You get a quote before anything is scheduled.\n3. We get you on the schedule and clear it out.' },
+    ],
+    bottom: { title: 'Tired of doing this every fall?', text: 'On our Complete Plan, leaves get cleared off the lawn, beds, and hard surfaces on every visit through the season.', linkText: 'See the plans →', linkUrl: 'https://heyjudeslawncare.com/lawn-mowing/#plans' },
+  },
+};
+function baUrls(t, service) {
+  const u = (w) => `/api/app-state?key=range-page&tplimg=${encodeURIComponent(rangeSlug(service))}&which=${w}&v=${encodeURIComponent(t.baStamp || '')}`;
+  if (t.hasBefore && t.hasAfter) { t.beforeUrl = u('before'); t.afterUrl = u('after'); }
+}
+async function rangeTemplate(db, service) {
+  const { data } = await db.from('app_state').select('value').eq('key', 'range-templates').maybeSingle();
+  const t = data?.value?.[service] || RANGE_DEFAULTS[service] || null;
+  if (t) baUrls(t, service);
+  if (t && t.hasPhoto) t.photoUrl = `/api/app-state?key=range-page&tplimg=${encodeURIComponent(rangeSlug(service))}&v=${encodeURIComponent(t.photoStamp || '')}`;
+  return t;
+}
+function rangeSections(t, q) {
+  if (!t) return { hero: '', extra: '', after: '', revs: [] };
+  const e = (x) => escHtml(x);
+  const hero = `${t.beforeUrl ? `<h2>${t.baMockup ? 'Before &amp; after (mockup)' : 'Before &amp; after'}</h2><div class="ba" style="--p:50%"><img src="${e(t.afterUrl)}" alt="After"><div class="ba-b"><img src="${e(t.beforeUrl)}" alt="Before"></div><span class="ba-l">Before</span><span class="ba-r">${t.baMockup ? 'Mockup' : 'After'}</span><div class="ba-h"></div><input type="range" min="0" max="100" value="50" aria-label="Drag to compare before and after" oninput="this.parentNode.style.setProperty('--p',this.value+'%')"></div><p class="ba-tip">Drag to compare</p>` : ''}${t.photoUrl ? `<img class="hero" src="${e(t.photoUrl)}" alt="${e(t.photoAlt || '')}">` : ''}`;
+  const incl = [...(t.included || []).filter(Boolean), ...(t.disposal ? [q.disposal === 'curb' ? 'Piled neatly at the curb for city pickup' : 'Everything hauled away'] : [])];
+  const body = (txt) => {
+    const lines = String(txt || '').split('\n');
+    if (lines.filter((l) => l.trim()).every((l) => /^\s*\d+[.)]\s/.test(l))) {
+      return `<ol class="steps">${lines.filter((l) => l.trim()).map((l) => { const x = l.replace(/^\s*\d+[.)]\s*/, ''); const i = x.search(/\.\s/); return `<li>${i > 0 ? `<b>${e(x.slice(0, i + 1))}</b>${e(x.slice(i + 1))}` : e(x)}</li>`; }).join('')}</ol>`;
+    }
+    return String(txt || '').split(/\n\s*\n/).filter((x) => x.trim()).map((x) => `<p class="p">${e(x.trim()).replace(/\n/g, '<br>')}</p>`).join('');
+  };
+  const revs = (t.reviews || []).filter((r) => String(r.text || '').trim());
+  const extra = `${incl.length ? `<h2>What&#8217;s included</h2><ul class="incl">${incl.map((x) => `<li>${e(x)}</li>`).join('')}</ul>` : ''}${(t.sections || []).filter((x) => x.title || x.text).map((x) => `${x.title ? `<h2>${e(x.title)}</h2>` : ''}${body(x.text)}`).join('')}`;
+  const b = t.bottom || {};
+  const after = b.title || b.text ? `<div class="plan">${b.title ? `<b>${e(b.title)}</b> ` : ''}${e(b.text || '')}${b.linkUrl ? ` <a href="${e(b.linkUrl)}">${e(b.linkText || 'Learn more →')}</a>` : ''}</div>` : '';
+  return { hero, extra, after, revs };
+}
+// Live Google rating, review count + newest reviews (Places API, needs GOOGLE_PLACE_ID + GOOGLE_PLACES_API_KEY).
+// Cached 6h. Falls back to the last good numbers, then to fixed ones, so the page never breaks.
+const gCache = globalThis.__rangeGoogle || (globalThis.__rangeGoogle = { at: 0, data: null });
+async function googleReviews() {
+  const id = process.env.GOOGLE_PLACE_ID; const key = process.env.GOOGLE_PLACES_API_KEY;
+  if (!id || !key) return null;
+  if (gCache.data && Date.now() - gCache.at < 6 * 3600e3) return gCache.data;
+  try {
+    const u = new URL('https://maps.googleapis.com/maps/api/place/details/json');
+    u.searchParams.set('place_id', id); u.searchParams.set('fields', 'rating,user_ratings_total,reviews');
+    u.searchParams.set('reviews_sort', 'newest'); u.searchParams.set('key', key);
+    const d = await (await fetch(u, { signal: AbortSignal.timeout(6000) })).json();
+    if (d.status !== 'OK') throw new Error(d.status);
+    const r = d.result || {};
+    gCache.data = {
+      rating: Number(r.rating) || 5, count: Number(r.user_ratings_total) || 0,
+      reviews: (r.reviews || []).filter((x) => x.rating === 5 && String(x.text || '').trim().length > 40)
+        .map((x) => { const [f, l] = String(x.author_name || '').trim().split(/\s+/); return { name: `${f || ''}${l ? ` ${l[0]}.` : ''}`, text: String(x.text).trim().slice(0, 260) + (String(x.text).trim().length > 260 ? '…' : '') }; }),
+    };
+    gCache.at = Date.now();
+  } catch { gCache.at = Date.now() - 5.5 * 3600e3; /* retry in ~30 min */ }
+  return gCache.data;
+}
+// Trust first (same as the lights estimate page): Google stats + review cards at the top.
+function rangeReviews(revs, g) {
+  const e = (x) => escHtml(x);
+  return `<div class="big"><div><b>${g ? Number(g.rating).toFixed(1) : '5.0'}★</b><span>on Google</span></div><div><b>${g?.count ? g.count : '195+'}</b><span>Google reviews</span></div><div><b>300+</b><span>local homes served</span></div><div><b>$1M</b><span>insured</span></div></div>
+  ${revs.length ? `<div class="revs">${revs.map((r) => `<div class="rev"><span class="s">★★★★★</span><p>&#8220;${e(String(r.text).trim())}&#8221;</p><b>${e(r.name || '')}</b></div>`).join('')}</div>` : ''}
+  <p class="glink"><a href="https://search.google.com/local/reviews?placeid=ChIJ6ULx_zvnsW4R1iEO631OEXA" target="_blank" rel="noopener">⭐ Read our Google reviews →</a></p>`;
+}
+async function handleRangePage(req, res) {
+  const db = getSupabaseAdmin();
+  if (req.query.defaults) return res.json(RANGE_DEFAULTS);
+  // Template photo (public).
+  if (req.query.tplimg) {
+    const which = ['before', 'after'].includes(String(req.query.which)) ? `:${req.query.which}` : '';
+    const { data } = await db.from('app_state').select('value').eq('key', `range-tpl-img:${String(req.query.tplimg).slice(0, 60)}${which}`).maybeSingle();
+    const m = /^data:(image\/[a-z+]+);base64,(.+)$/s.exec(String(data?.value?.src || ''));
+    if (!m) return res.status(404).end();
+    res.setHeader('Content-Type', m[1]);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    return res.status(200).send(Buffer.from(m[2], 'base64'));
+  }
+  const token = String(req.query.token || req.body?.token || '');
+  // Live preview from the Page templates editor: POST { previewTpl, service } → HTML with the unsaved template.
+  const liveTpl = req.method === 'POST' && req.body?.previewTpl && typeof req.body.previewTpl === 'object' ? req.body.previewTpl : null;
+  const preview = liveTpl ? String(req.body.service || '').slice(0, 60) : req.method === 'GET' && req.query.preview ? String(req.query.preview).slice(0, 60) : '';
+  const row = !preview && /^[A-Za-z0-9_-]{20,}$/.test(token)
+    ? (await db.from('app_state').select('key, value, org_id').like('key', 'qual:%').eq('value->>token', token).maybeSingle()).data : null;
+  const q = preview ? { client: 'Sample Client', street: '123 Main St', service: preview, low: 250, high: 400, note: req.query.note ? 'Your note to the client shows here.' : '', disposal: 'haul' } : row?.value;
+  if (!q || q.off || !(Number(q.high) > 0)) {
+    if (req.method === 'POST') return res.status(404).json({ error: 'Not found' });
+    return res.status(404).send('<!doctype html><meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:40px;text-align:center">This link is no longer active.</p>');
+  }
+  const save = (value) => db.from('app_state').update({ value: { ...value, updatedAt: new Date().toISOString() } }).eq('key', row.key);
+  if (req.method === 'POST' && !liveTpl) {
+    if (req.body?.view) {
+      const ua = String(req.headers['user-agent'] || '');
+      if (/bot|crawl|spider|preview|facebookexternalhit|whatsapp|slack|telegram|curl/i.test(ua) || req.body?.me) return res.json({ ok: true });
+      const now = new Date().toISOString();
+      const v = q.views || {};
+      await save({ ...q, views: { count: (v.count || 0) + 1, first: v.first || now, last: now } });
+      return res.json({ ok: true });
+    }
+    const a = String(req.body?.answer || '');
+    if (!['yes', 'high', 'no'].includes(a)) return res.status(400).json({ error: 'Pick an answer' });
+    const { error } = await save({ ...q, answer: { a, at: new Date().toISOString(), by: 'client' } });
+    if (error) return res.status(500).json({ error: 'Could not save. Try again.' });
+    return res.json({ ok: true });
+  }
+  const money = (n) => `$${Math.round(Number(n) || 0).toLocaleString('en-US')}`;
+  const first = escHtml(String(q.client || '').trim().split(/\s+/)[0]);
+  const street = escHtml(String(q.street || '').split(',')[0].trim());
+  const service = escHtml(String(q.service || 'project').toLowerCase());
+  const note = escHtml(String(q.note || '').trim()).replace(/\n/g, '<br>');
+  const answered = q.answer?.a || '';
+  const tok = JSON.stringify(preview ? '' : token);
+  let tpl = await rangeTemplate(db, q.service);
+  if (liveTpl) {
+    tpl = { ...liveTpl };
+    baUrls(tpl, q.service);
+    if (tpl.hasPhoto) tpl.photoUrl = `/api/app-state?key=range-page&tplimg=${encodeURIComponent(rangeSlug(q.service))}&v=${encodeURIComponent(tpl.photoStamp || '')}`;
+  }
+  const { hero, extra, after, revs } = rangeSections(tpl, q);
+  // Reviews: newest 5-star Google reviews when the key is set (unless the template pins its own), else the template's.
+  const g = await googleReviews();
+  const shown = (!tpl?.pinReviews && g?.reviews?.length ? g.reviews : revs).slice(0, 3);
+  const reviews = rangeReviews(shown, g);
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Your price range · Hey Jude's Lawn Care</title>
+<meta property="og:title" content="${first ? `${first}, your price range is ready` : 'Your price range is ready'}"><meta property="og:description" content="Your rough price for your ${service} from Hey Jude's Lawn Care."><meta property="og:image" content="/logo.png">
+<meta name="robots" content="noindex"><link rel="icon" href="/favicon.png?v=5">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#07090f;--card:#111621;--line:rgba(255,255,255,.1);--ink:#f6f3ee;--muted:#a9b0bf;--green:#B4FF00;--gold:#ffcf6b}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Poppins,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+header{padding:20px 16px 6px;text-align:center}header img{height:52px;max-width:80%}
+main{max-width:620px;margin:0 auto;padding:14px 20px 110px}
+h1{font-size:clamp(28px,7vw,40px);line-height:1.08;letter-spacing:-.02em;margin:10px 0 8px;font-weight:800;color:#fff;text-align:center}
+.addr{color:var(--muted);font-size:14px;margin:0 0 26px;text-align:center}
+h2{font-size:clamp(24px,6vw,32px);line-height:1.1;letter-spacing:-.02em;margin:46px 0 18px;font-weight:800;color:#fff;text-align:center}
+.big{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center;margin:4px 0 22px}
+.big b{display:block;font-size:clamp(22px,6.5vw,34px);font-weight:900;color:#fff;line-height:1}.big span{display:block;color:var(--muted);font-size:13px;margin-top:4px}
+.revs{display:grid;gap:12px}.rev{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px}
+.rev .s{color:#ffc93c;letter-spacing:2px}.rev p{margin:10px 0 0;font-size:16px;color:#dfe3ea}.rev b{display:block;margin-top:12px;font-size:15px;color:#fff}
+.glink{text-align:center;margin:18px 0 0}.glink a,.ghost{display:inline-flex;align-items:center;justify-content:center;border-radius:14px;padding:13px 20px;font-weight:700;font-size:15px;text-decoration:none;background:rgba(255,255,255,.08);color:#fff;border:1.5px solid rgba(255,255,255,.25)}
+.ba{position:relative;aspect-ratio:4/3;border-radius:20px;overflow:hidden;border:1px solid var(--line);user-select:none;touch-action:pan-y}
+.ba img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.ba-b{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--p)) 0 0)}
+.ba-h{position:absolute;top:0;bottom:0;left:var(--p);width:3px;margin-left:-1.5px;background:#fff;box-shadow:0 0 12px rgba(0,0,0,.5);pointer-events:none}
+.ba-h:after{content:"⇆";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:40px;height:40px;border-radius:50%;background:#fff;color:#07090f;font-weight:900;display:flex;align-items:center;justify-content:center;font-size:18px}
+.ba-l,.ba-r{position:absolute;top:12px;background:rgba(7,9,15,.75);color:#fff;font-size:12px;font-weight:800;padding:5px 10px;border-radius:999px;pointer-events:none}.ba-l{left:12px}.ba-r{right:12px}
+.ba input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}
+.ba-tip{text-align:center;color:var(--muted);font-size:13px;margin:8px 0 0}
+.hero{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:20px;border:1px solid var(--line);margin:40px 0 0}
+.incl{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}.incl li{position:relative;padding-left:26px;font-size:15px;font-weight:600;color:var(--ink);line-height:1.3}.incl li:before{content:"✓";position:absolute;left:0;top:0;color:var(--green);font-weight:900}
+@media (max-width:420px){.incl{grid-template-columns:1fr}}
+.p{margin:0 0 12px;color:var(--muted);font-size:16px}
+.steps{list-style:none;counter-reset:n;margin:0;padding:0;display:grid;gap:12px}.steps li{counter-increment:n;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px 14px 56px;position:relative;color:var(--muted);font-size:15px}.steps li:before{content:counter(n);position:absolute;left:14px;top:12px;width:30px;height:30px;border-radius:50%;background:var(--green);color:#0b1a00;font-weight:900;display:flex;align-items:center;justify-content:center}.steps b{color:#fff}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.02));border:1px solid var(--line);border-radius:22px;padding:24px 18px;text-align:center}
+.eyebrow{font-size:12px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;color:var(--gold);margin:0}
+.price{font-size:clamp(34px,10vw,52px);font-weight:900;color:#fff;margin:6px 0 6px;letter-spacing:-.01em;white-space:nowrap}
+.rough{font-size:13px;color:var(--ink);opacity:.6;margin:0 auto;max-width:400px}
+.note{margin:16px 0 0;padding:14px;border-radius:14px;background:rgba(180,255,0,.08);border:1px solid rgba(180,255,0,.25);font-size:15px;text-align:left}
+.note b{display:block;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--green);margin-bottom:4px}
+.btns{display:grid;gap:10px}
+button{font:inherit;cursor:pointer;border-radius:14px;padding:14px 16px;text-align:center;border:1.5px solid rgba(255,255,255,.2);background:rgba(255,255,255,.06);color:#fff}
+button b{display:block;font-size:16px}button small{display:block;opacity:.75;font-size:13px;font-weight:600}
+button.yes{background:var(--green);border-color:var(--green);color:#0b1a00;padding:17px 16px;box-shadow:0 10px 40px rgba(180,255,0,.3)}button.yes b{font-size:18px}
+.no2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button.on{outline:3px solid #fff;outline-offset:2px}button:disabled{opacity:.6}
+.done{display:none;margin-top:14px;padding:14px;border-radius:14px;background:rgba(180,255,0,.1);border:1px solid rgba(180,255,0,.3);font-weight:600;text-align:center}
+.plan{margin-top:30px;padding:18px;border-radius:18px;background:var(--card);border:1px solid var(--line);font-size:15px;color:var(--muted);text-align:center}.plan b{color:#fff}.plan a{color:var(--green);font-weight:700;display:inline-block;margin-top:6px}
+.foot{text-align:center;color:var(--muted);font-size:14px;margin-top:30px}.foot a{color:#fff;font-weight:700}
+.sticky{position:fixed;left:0;right:0;bottom:0;background:rgba(7,9,15,.94);backdrop-filter:blur(8px);border-top:1px solid var(--line);padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;z-index:5}.sticky span{font-size:14px;font-weight:700}.sticky small{display:block;color:var(--muted);font-weight:500;font-size:12px}.sticky a{background:var(--green);color:#0b1a00;font-weight:800;border-radius:12px;padding:10px 16px;text-decoration:none;white-space:nowrap}
+</style></head><body>
+<header><img src="/logo.png" alt="Hey Jude's Lawn Care"></header>
+<main>
+  <h1>${first ? `${first}, here&#8217;s your ${service} estimate.` : `Here&#8217;s your ${service} estimate.`}</h1>
+  <p class="addr">${street ? `📍 ${street} · ` : ''}${service.charAt(0).toUpperCase() + service.slice(1)}</p>
+  ${reviews}
+  ${hero}${extra}
+  <h2 id="price">${first ? `${first}, here&#8217;s your price.` : 'Here&#8217;s your price.'}</h2>
+  <div class="card">
+    <p class="eyebrow">Your price range</p>
+    <p class="price">${money(q.low)} – ${money(q.high)}</p>
+    <p class="rough">Based on your photos, so it&#8217;s a range, not a final price. Your exact price comes in your quote before any work starts.</p>
+    ${note ? `<div class="note"><b>A note from Jude</b>${note}</div>` : ''}
+  </div>
+  <p class="eyebrow" style="text-align:center;margin:26px 0 12px">Does this range work for you?</p>
+  <div class="btns">
+    <button class="yes" data-a="yes"><b>✅ Yes, that works</b><small>We&#8217;ll text you to set up the next step</small></button>
+    <div class="no2">
+      <button data-a="high"><b>More than I expected</b><small>No hard feelings</small></button>
+      <button data-a="no"><b>Not right now</b><small>We&#8217;ll stop following up</small></button>
+    </div>
+  </div>
+  <div class="done" id="done"></div>${after}
+  <p class="foot">Questions? Text Jude at <a href="sms:+18039027447">(803) 902-7447</a></p>
+</main>
+<div class="sticky" id="sticky"><span>Your rough price is ready<small>Based on your photos · scroll down to see it</small></span><a href="#price">See it ↓</a></div>
+<script>
+var T=${tok},MSG={yes:"Thanks! We'll text you soon to set up the next step.",high:"Thanks for letting us know! Jude will see this.",no:"No problem, thanks for letting us know. We won't keep following up."};
+function show(a){document.querySelectorAll('button[data-a]').forEach(function(b){b.classList.toggle('on',b.dataset.a===a)});var d=document.getElementById('done');d.textContent=MSG[a]||'';d.style.display=a?'block':'none'}
+show(${JSON.stringify(answered)});
+document.querySelectorAll('.ba').forEach(function(ba){var inp=ba.querySelector('input'),stop=false,t0=null;function end(){stop=true}['pointerdown','touchstart','input'].forEach(function(ev){inp.addEventListener(ev,end,{passive:true})});function tick(t){if(stop)return;if(t0==null)t0=t;var p=50+28*Math.sin((t-t0)/600);ba.style.setProperty('--p',p+'%');inp.value=p;requestAnimationFrame(tick)}requestAnimationFrame(tick)});
+(function(){var st=document.getElementById('sticky'),pr=document.getElementById('price');function f(){st.style.display=pr.getBoundingClientRect().top<innerHeight-40?'none':'flex'}addEventListener('scroll',f,{passive:true});addEventListener('resize',f);f()})();
+var me=/[?&]me=1/.test(location.search);try{if(localStorage.getItem('hub-me')==='1')me=true;if(me)localStorage.setItem('hub-me','1')}catch(e){}
+fetch(location.pathname.indexOf('/range/')===0?'/api/app-state?key=range-page&token='+encodeURIComponent(T):location.href,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({view:1,me:me})}).catch(function(){});
+document.querySelectorAll('button[data-a]').forEach(function(b){b.onclick=function(){var a=b.dataset.a;if(!T){show(a);return}b.disabled=true;
+fetch('/api/app-state?key=range-page&token='+encodeURIComponent(T),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({answer:a})}).then(function(r){if(!r.ok)throw 0;show(a)}).catch(function(){alert('Could not save. Please try again or text Jude.')}).finally(function(){b.disabled=false})}});
+</script></body></html>`;
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  return res.status(200).send(html);
+}
+
 async function handleEstimatePage(req, res) {
   const token = String(req.query.token || '');
   const db = getSupabaseAdmin();
@@ -1483,6 +1710,10 @@ export default async function handler(req, res) {
     }
     if (req.query.key === 'lights-estimate') {
       return handleLightsEstimate(req, res);
+    }
+    // Qualification price range (no login): /range/:token.
+    if (req.query.key === 'range-page') {
+      return handleRangePage(req, res);
     }
     // Client presentation (no login): one quote's Present page by its secret share token.
     if (req.query.key === 'lights-present') {

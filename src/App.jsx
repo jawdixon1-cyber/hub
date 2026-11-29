@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { useTheme } from './contexts/ThemeContext';
-import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, Link, useNavigate, useLocation } from 'react-router-dom';
 import {
   Home as HomeIcon,
   Repeat,
@@ -113,6 +113,7 @@ const PublicQuoteView = lazy(() => import('./pages/PublicQuoteView'));
 const Messages = lazy(() => import('./pages/Messages'));
 const Requests = lazy(() => import('./pages/Requests'));
 const LeadsStep = lazy(() => import('./components/LeadsStep'));
+const RangeTemplates = lazy(() => import('./pages/RangeTemplates'));
 const HQ = lazy(() => import('./pages/HQ'));
 const Agents = lazy(() => import('./pages/Agents'));
 const Landscaping = lazy(() => import('./pages/Landscaping'));
@@ -936,6 +937,7 @@ function AppShell() {
               { id: 'today', label: 'Today', items: [
                 { id: 'o-hq', path: '/hq', label: 'HQ', icon: Globe },
                 ...(!hideSchedule ? [{ id: 'schedule', path: '/schedule', label: 'Schedule', icon: CalendarDays }] : []),
+                { id: 'o-work-leads', path: '/work-leads', label: 'Work leads', icon: Inbox },
               ] },
               { id: 'sales', label: 'Sales', items: [
                 { id: 'landscaping', path: '/landscaping', label: 'Landscaping', icon: Trees },
@@ -1222,7 +1224,8 @@ function AppShell() {
                 <Route path="/quotes/:quoteNumber" element={<Quotes />} />
                 <Route path="/messages" element={<Messages />} />
                 <Route path="/leads" element={ownerMode ? <div className="max-w-[1500px] mx-auto space-y-4"><h1 className="text-2xl font-bold text-primary">Requests</h1><RequestsList /></div> : <Navigate to="/" replace />} />
-                <Route path="/work-leads" element={ownerMode ? <div className="max-w-5xl mx-auto space-y-4"><h1 className="text-2xl font-bold text-primary">Work new leads</h1><LeadsStep /></div> : <Navigate to="/" replace />} />
+                <Route path="/range-templates" element={ownerMode ? <RangeTemplates /> : <Navigate to="/" replace />} />
+                <Route path="/work-leads" element={ownerMode ? <div className="max-w-[1500px] mx-auto space-y-4"><div className="flex items-center justify-between gap-2"><h1 className="text-2xl font-bold text-primary">Work new leads</h1><Link to="/range-templates" className="text-sm font-bold text-muted hover:text-primary">Page templates →</Link></div><LeadsStep /></div> : <Navigate to="/" replace />} />
                 <Route path="/requests" element={<Requests />} />
                 <Route path="/requests/:requestNumber" element={<Requests />} />
                 <Route path="/schedule" element={ownerMode ? <JobberSchedule /> : <Schedule />} />

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { TrendingUp } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+import QbTransactions from '../components/QbTransactions';
 
 // P&L straight from QuickBooks (Profit & Loss report, by month, accrual).
 // This year vs last year, month by month.
@@ -20,6 +22,8 @@ function findRow(rows, name) {
 }
 
 export default function PnL() {
+  const { session } = useAuth();
+  const token = session?.access_token || '';
   const [report, setReport] = useState(null);
   const [error, setError] = useState('');
   const [hover, setHover] = useState(null);
@@ -29,12 +33,14 @@ export default function PnL() {
 
   useEffect(() => {
     const end = `${year}-${String(thisMonth + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    fetch(`/api/qb-data?action=profit-and-loss&startDate=${year - 1}-01-01&endDate=${end}&by=Month`)
+    if (!token) return;
+    // Owner sign-in is required for QuickBooks data (since 11-28), so send the login token.
+    fetch(`/api/qb-data?action=profit-and-loss&startDate=${year - 1}-01-01&endDate=${end}&by=Month`, { headers: { Authorization: `Bearer ${token}` } })
       .then((r) => r.json())
       .then((d) => (d.error ? setError(d.error) : setReport(d)))
       .catch(() => setError('Could not reach QuickBooks'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [token]);
 
   // months[0..11] = { month, now: {rev, gross, net}, last: {...} }
   const months = useMemo(() => {
@@ -184,6 +190,7 @@ export default function PnL() {
           <p className="text-[11px] text-muted mt-2">Accrual basis: revenue counts when it's invoiced, not when it's paid. Matches QuickBooks → Reports → Profit and Loss.</p>
         </>
       )}
+      {!error && <QbTransactions token={token} />}
     </div>
   );
 }

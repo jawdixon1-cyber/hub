@@ -1,5 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, MessageSquare, ExternalLink, X } from 'lucide-react';
+import { RefreshCw, MessageSquare, ExternalLink, X, Check, Copy } from 'lucide-react';
+import { listQuals, saveQual, newToken, rangeUrl, photosText, rangeText, QUAL_SERVICES } from '../lib/qualify';
+import { listEstimates } from '../lib/lightsEstimate';
 import { useAuth } from '../contexts/AuthContext';
 
 // Leads you're working: Jobber requests + quotes, sorted into what needs you.
@@ -146,9 +148,133 @@ export function LeadChat({ phone, name, token }) {
   );
 }
 
+// Next 14 days of assessments as a 2-week calendar (starts today). Tap a name to open it in Jobber.
+function AssessCalendar({ items }) {
+  // Sun–Sat weeks: from this week's Sunday through the Saturday after 14 days out.
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const start = new Date(today); start.setDate(today.getDate() - today.getDay());
+  const end = new Date(today); end.setDate(today.getDate() + 14 + (6 - new Date(today.getTime() + 14 * 864e5).getDay()));
+  const days = []; for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) days.push(new Date(d));
+  const isToday = (d) => d.getTime() === today.getTime();
+  const key = (d) => new Date(d).toLocaleDateString('en-CA');
+  const byDay = {};
+  items.forEach((x) => { (byDay[key(x.assessmentAt)] ||= []).push(x); });
+  const time = (iso) => { const d = new Date(iso); return d.getHours() || d.getMinutes() ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(':00', '').replace(' ', '').toLowerCase() : ''; };
+  return (
+    <div className="grid grid-cols-7 gap-1 mt-1 mb-2">
+      {days.map((d, i) => {
+        const list = (byDay[key(d)] || []).sort((a, b) => new Date(a.assessmentAt) - new Date(b.assessmentAt));
+        const wknd = d.getDay() === 0 || d.getDay() === 6;
+        return (
+          <div key={i} className={`min-h-[84px] min-w-0 rounded-lg border p-1.5 ${isToday(d) ? 'border-brand' : 'border-card-border'} ${wknd ? 'bg-surface-alt/50' : ''} ${d < today ? 'opacity-40' : ''}`}>
+            <p className={`text-[11px] font-bold ${isToday(d) ? 'text-brand' : 'text-muted'}`}>{d.toLocaleDateString('en-US', { weekday: 'short' })} {d.getDate()}</p>
+            {list.map((x) => (
+              <a key={x.id} href={x.url || undefined} target="_blank" rel="noopener noreferrer" title={`${x.client} · ${when(x.assessmentAt)}${x.title ? ` · ${x.title}` : ''}`}
+                className="mt-0.5 block truncate rounded bg-emerald-500/15 px-1.5 py-0.5 text-xs font-semibold leading-tight text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/30">
+                {time(x.assessmentAt) && <span className="opacity-70">{time(x.assessmentAt)} </span>}{String(x.client).split(' ')[0]}
+              </a>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// Qualify one request: ask for photos, then send a rough price range (/range/:token). Lights use the lights estimate builder.
+function QualifyModal({ req, qual, orgId, onClose, onSaved }) {
+  const first = String(req.client || '').trim().split(/\s+/)[0];
+  const guess = /leaf|leaves/i.test(`${req.title} ${req.need || ''}`) ? 'Leaf cleanup' : /bush|hedge|shrub/i.test(`${req.title} ${req.need || ''}`) ? 'Bush trimming' : 'Leaf cleanup';
+  const [service, setService] = useState(qual?.service || guess);
+  const [low, setLow] = useState(qual?.low || '');
+  const [high, setHigh] = useState(qual?.high || '');
+  const [note, setNote] = useState(qual?.note || '');
+  const [disposal, setDisposal] = useState(qual?.disposal || 'haul');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [copied, setCopied] = useState('');
+  const [saved, setSaved] = useState(qual?.stage === 'sent' ? qual : null);
+  const base = { requestId: req.id, client: req.client, phone: req.phone || '', street: req.street || '', title: req.title || '', requestCreatedAt: req.createdAt, ...(qual || {}), service, disposal };
+  const openQuo = () => { if (req.phone) window.location.href = `openphone://message?number=${encodeURIComponent(`+1${String(req.phone).replace(/\D/g, '').slice(-10)}`)}`; };
+  const copy = async (text, tag) => { try { await navigator.clipboard.writeText(text); setCopied(tag); } catch { setErr('Could not copy. Select the text and copy it.'); } };
+  const askPhotos = async () => {
+    setBusy(true); setErr('');
+    try {
+      const v = await saveQual({ ...base, stage: 'photos', photosAskedAt: new Date().toISOString() }, orgId);
+      await copy(photosText(first, service), 'photos'); onSaved(v); openQuo();
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  const sendRange = async () => {
+    const lo = Math.round(Number(low)); const hi = Math.round(Number(high));
+    if (!(lo > 0 && hi >= lo)) { setErr('Enter a low and high price (high ≥ low).'); return; }
+    setBusy(true); setErr('');
+    try {
+      const v = await saveQual({ ...base, stage: 'sent', low: lo, high: hi, note: note.trim(), token: qual?.token || newToken(), sentAt: qual?.sentAt || new Date().toISOString(), answer: qual?.answer?.by === 'client' ? qual.answer : null }, orgId);
+      setSaved(v); onSaved(v);
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  const inp = 'w-full rounded-lg border border-card-border bg-surface-alt px-3 py-2 text-sm text-primary';
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+      <div className="w-full max-w-md rounded-2xl bg-card border border-card-border p-5 space-y-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-2">
+          <div><p className="text-lg font-black text-primary">Qualify {req.client}</p><p className="text-xs text-muted">{req.title || req.need || ''}{req.street ? ` · ${req.street}` : ''}</p></div>
+          <button onClick={onClose} className="p-1 text-muted hover:text-primary cursor-pointer"><X size={18} /></button>
+        </div>
+        <label className="block text-xs font-bold text-muted">Service
+          <select value={service} onChange={(e) => setService(e.target.value)} className={`${inp} mt-1`}>{QUAL_SERVICES.map((x) => <option key={x}>{x}</option>)}</select>
+        </label>
+        <div className="rounded-xl border border-card-border p-3 space-y-2">
+          <p className="text-sm font-black text-primary">1 · Ask for photos</p>
+          <p className="text-xs text-muted">Copies this text and opens Quo. Paste + send.</p>
+          <p className="text-xs rounded-lg bg-surface-alt p-2 text-primary">{photosText(first, service)}</p>
+          <button disabled={busy} onClick={askPhotos} className="w-full rounded-lg bg-surface-alt border border-card-border px-3 py-2 text-sm font-bold text-primary hover:brightness-110 cursor-pointer disabled:opacity-50">{copied === 'photos' ? '✓ Copied · marked waiting on photos' : qual?.stage === 'photos' ? 'Ask again (copy text)' : 'Copy text + mark waiting on photos'}</button>
+        </div>
+        <div className="rounded-xl border border-card-border p-3 space-y-2">
+          <p className="text-sm font-black text-primary">2 · Send their price range</p>
+          <div className="flex gap-2">
+            <label className="flex-1 text-xs font-bold text-muted">Low $<input inputMode="numeric" value={low} onChange={(e) => setLow(e.target.value.replace(/[^\d]/g, ''))} className={`${inp} mt-1`} placeholder="250" /></label>
+            <label className="flex-1 text-xs font-bold text-muted">High $<input inputMode="numeric" value={high} onChange={(e) => setHigh(e.target.value.replace(/[^\d]/g, ''))} className={`${inp} mt-1`} placeholder="400" /></label>
+          </div>
+          {/leaf/i.test(service) && (
+            <div className="flex gap-2 text-xs font-bold">
+              {[['haul', 'Hauled away'], ['curb', 'Piled at curb']].map(([k, l]) => <button key={k} onClick={() => setDisposal(k)} className={`flex-1 rounded-lg border px-2 py-1.5 cursor-pointer ${disposal === k ? 'border-brand text-primary bg-surface-alt' : 'border-card-border text-muted'}`}>{l}</button>)}
+            </div>
+          )}
+          <label className="block text-xs font-bold text-muted">Note on their page (optional)<textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={`${inp} mt-1`} placeholder="e.g. Includes front + back yard and beds, hauled away." /></label>
+          <button disabled={busy} onClick={sendRange} className="w-full rounded-lg bg-brand px-3 py-2 text-sm font-black text-white hover:brightness-110 cursor-pointer disabled:opacity-50">{saved ? 'Save range' : 'Make their range page'}</button>
+          {saved?.token && (
+            <div className="space-y-2 pt-1">
+              <p className="text-xs rounded-lg bg-surface-alt p-2 text-primary whitespace-pre-line">{rangeText(first, saved.service, saved.token)}</p>
+              <div className="flex gap-2">
+                <button onClick={async () => { await copy(rangeText(first, saved.service, saved.token), 'range'); openQuo(); }} className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-surface-alt border border-card-border px-3 py-2 text-sm font-bold text-primary cursor-pointer"><Copy size={14} />{copied === 'range' ? 'Copied ✓' : 'Copy text + open Quo'}</button>
+                <a href={window.location.hostname === 'localhost' ? `/range/${saved.token}?me=1` : `${rangeUrl(saved.token)}?me=1`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-card-border px-3 py-2 text-sm font-bold text-muted hover:text-primary"><ExternalLink size={14} />Preview</a>
+              </div>
+            </div>
+          )}
+        </div>
+        {err && <p className="text-sm font-bold text-rose-500">{err}</p>}
+      </div>
+    </div>
+  );
+}
+
 export default function LeadsStep() {
-  const { session } = useAuth();
+  const { session, orgId } = useAuth();
   const token = session?.access_token || '';
+  // Qualifications (qual:<requestId>) + lights estimates (le-meta, matched by phone).
+  const [quals, setQuals] = useState({});
+  const [lightsEst, setLightsEst] = useState([]);
+  const [qualifying, setQualifying] = useState(null);
+  const loadQuals = useCallback(() => {
+    listQuals().then(setQuals).catch(() => {});
+    listEstimates().then(setLightsEst).catch(() => {});
+  }, []);
+  useEffect(() => { loadQuals(); }, [loadQuals]);
+  const setAnswer = async (q, a) => {
+    const v = await saveQual({ ...q, answer: a ? { a, at: new Date().toISOString(), by: 'jude' } : null }, orgId).catch(() => null);
+    if (v) setQuals((m) => ({ ...m, [q.requestId]: v }));
+  };
   const [chatOpen, setChatOpen] = useState('');
   const [state, setState] = useState(() => {
     try { const c = JSON.parse(localStorage.getItem(CACHE) || 'null'); if (c) return { ...c, loading: true, error: null }; } catch { /* ignore */ }
@@ -224,38 +350,77 @@ export default function LeadsStep() {
   const isToday = (iso) => iso && new Date(iso).toDateString() === new Date().toDateString();
 
   const reqs = state.requests.filter((r) => !gone[r.id]);
+  const p10 = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+  // A request's qualification: our own range (qual:<id>) or a lights estimate sent to the same phone.
+  const qualOf = (r) => {
+    if (quals[r.id]) return quals[r.id];
+    const e = r.phone && lightsEst.find((x) => p10(x.phone) === p10(r.phone) && new Date(x.createdAt) >= new Date(r.createdAt) - 7 * 864e5);
+    if (!e) return null;
+    return { lights: true, requestId: r.id, service: 'Christmas lights', stage: 'sent', low: e.low, high: e.high, sentAt: e.createdAt, views: e.views, answer: e.said ? { a: 'yes', at: e.said.at } : e.declined ? { a: 'no' } : null };
+  };
   const overdue = reqs.filter((r) => r.status === 'overdue').sort((a, b) => new Date(a.assessmentAt) - new Date(b.assessmentAt));
   // Only requests with an actual assessment date count as "scheduled". No date yet = still working on them,
   // so they go in the contact groups (haven't reached out / replied / no reply) like a new request.
-  const scheduled = reqs.filter((r) => r.assessmentAt && !r.assessed && r.status !== 'overdue' && r.status !== 'new')
+  const in14d = Date.now() + 14 * 86400000; // only show the next 14 days of assessments
+  const scheduled = reqs.filter((r) => r.assessmentAt && !r.assessed && r.status !== 'overdue' && r.status !== 'new' && new Date(r.assessmentAt).getTime() > Date.now() && new Date(r.assessmentAt).getTime() <= in14d)
     .sort((a, b) => new Date(a.assessmentAt) - new Date(b.assessmentAt));
   const toContact = reqs.filter((r) => r.status === 'new' || (r.status !== 'overdue' && !r.assessed && !r.assessmentAt && ['today', 'upcoming', 'unscheduled'].includes(r.status)))
     .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)); // longest waiting first
   const changes = state.quotes.filter((q) => q.status === 'changes_requested');
-  const drafts = state.quotes.filter((q) => q.status === 'draft');
   const out = state.quotes.filter((q) => q.status === 'awaiting_response').sort((a, b) => new Date(a.sentAt) - new Date(b.sentAt));
 
+  // Needs a quote: assessment done (or marked complete in Jobber), not turned into a quote yet.
+  // Also: assessment time already passed (even if not marked done in Jobber) — you went, now quote it.
+  const needQuote = reqs.filter((r) => r.assessed || r.status === 'assessment_completed' || (r.assessmentAt && new Date(r.assessmentAt).getTime() <= Date.now()))
+    .sort((a, b) => new Date(a.assessmentAt || a.createdAt) - new Date(b.assessmentAt || b.createdAt));
+  // Same client already has another request with an assessment booked = the newer one is the real one.
+  const booked = new Set(reqs.filter((r) => r.assessmentAt).map((r) => r.client));
+  const openReqs = toContact.filter((r) => !needQuote.some((n) => n.id === r.id) && !(booked.has(r.client) && !r.assessmentAt));
+  // In qualification = taken out of Requests. Qualified (said yes) with nothing booked yet → Needs a quote.
+  const inQual = openReqs.filter((r) => qualOf(r)).map((r) => ({ ...r, qual: qualOf(r) }));
+  const withContact = openReqs.filter((r) => !qualOf(r)).map((r) => ({ ...r, contact: contactOf(r) }));
+  const qPhotos = inQual.filter((r) => r.qual.stage === 'photos' && !r.qual.answer);
+  const qSent = inQual.filter((r) => r.qual.stage === 'sent' && !r.qual.answer).sort((a, b) => new Date(a.qual.sentAt) - new Date(b.qual.sentAt));
+  const qYes = inQual.filter((r) => r.qual.answer?.a === 'yes');
+  const qNo = inQual.filter((r) => r.qual.answer && r.qual.answer.a !== 'yes');
+  const range = (q) => `$${Math.round(q.low).toLocaleString()}–$${Math.round(q.high).toLocaleString()}`;
+  const seen = (q) => (q.views?.count ? `opened ${q.views.count}×` : 'not opened yet');
+  const reqItem = (r) => ({ ...r, kind: 'req', line: '', age: daysAgo(r.createdAt), ageLabel: 'waiting' });
   const groups0 = [
-    ...['none', 'replied', 'noreply'].map((st) => ({ key: `contact-${st}`, title: { none: 'Requests · haven\'t reached out', replied: 'Requests · they replied, your move', noreply: 'Requests · reached out, no reply' }[st], hint: { none: 'call or text these first, longest waiting first', replied: '', noreply: 'try again or let go' }[st], tone: st === 'none' ? 'red' : st === 'replied' ? 'amber' : 'blue', items: toContact.map((r) => ({ ...r, contact: contactOf(r) })).filter((r) => r.contact.state === st).map((r) => ({ ...r, kind: 'req', line: '', age: daysAgo(r.createdAt), ageLabel: 'waiting' })) })),
-    { key: 'contact-old', hidden: true, title: 'Requests · need to contact', hint: 'new requests, longest waiting first', tone: 'amber', items: toContact.map((r) => ({ ...r, kind: 'req', line: '', age: daysAgo(r.createdAt), ageLabel: 'waiting' })) },
-    { key: 'overdue', byDate: true, title: 'Overdue', hint: 'assessment date passed, not done', tone: 'red', items: overdue.map((r) => ({ ...r, kind: 'req', line: r.assessmentAt ? `Assessment was ${when(r.assessmentAt)}` : '', age: daysAgo(r.assessmentAt), ageLabel: 'late' })) },
-    { key: 'scheduled', byDate: true, title: 'Assessments scheduled', tone: 'green', items: scheduled.map((r) => ({ ...r, kind: 'req', line: r.assessmentAt ? when(r.assessmentAt) : 'No date yet', age: null })) },
-    { key: 'out', title: 'Quotes out · pending', hint: 'follow up after 3 days', tone: 'blue', items: out.map((q) => ({ ...q, kind: 'quote', age: daysAgo(q.sentAt), ageLabel: 'since sent' })) },
-    { key: 'changes', title: 'Quote changes requested', tone: 'amber', items: changes.map((q) => ({ ...q, kind: 'quote', age: daysAgo(q.sentAt || q.createdAt), ageLabel: '' })) },
-    { key: 'drafts', title: 'Quotes not sent yet', tone: 'amber', items: drafts.map((q) => ({ ...q, kind: 'quote', age: daysAgo(q.createdAt), ageLabel: 'in draft' })) },
+    { key: 'reach', title: 'Requests', hint: 'new requests + people who replied. Call or text them.', tone: 'red',
+      items: [...withContact.filter((r) => r.contact.state === 'replied'), ...withContact.filter((r) => r.contact.state === 'none')].map(reqItem) },
+    { key: 'qphotos', title: 'Qualify', hint: 'waiting on photos. Got them? Tap $ Price it.', tone: 'amber',
+      items: qPhotos.map((r) => ({ ...r, kind: 'req', line: `Asked ${daysAgo(r.qual.photosAskedAt) ? `${daysAgo(r.qual.photosAskedAt)}d ago` : 'today'} · ${r.qual.service}`, age: daysAgo(r.qual.photosAskedAt), ageLabel: daysAgo(r.qual.photosAskedAt) >= 1 ? 'follow up for photos' : 'since asked' })) },
+    { key: 'qno', title: 'Not qualified', hint: 'said it\'s more than expected or not now', tone: 'muted',
+      items: qNo.map((r) => ({ ...r, kind: 'req', dim: true, line: `${range(r.qual)} · ${r.qual.answer.a === 'high' ? 'more than expected' : 'not right now'}${r.qual.answer.by === 'jude' ? ' (you marked)' : ''}`, age: null })) },
+    { key: 'quote', title: 'Needs a quote', hint: 'qualified or assessed. Book the assessment or build the quote.', tone: 'amber',
+      items: [...qYes.map((r) => ({ ...r, kind: 'req', line: `✅ Qualified · ${range(r.qual)} · ${r.qual.service}`, age: daysAgo(r.qual.answer.at), ageLabel: 'since they said yes' })), ...needQuote.map((r) => ({ ...r, kind: 'req', line: r.assessmentAt ? `Assessment ${when(r.assessmentAt)}${r.assessed || r.status === 'assessment_completed' ? '' : ' · not marked done in Jobber'}` : 'Assessed', age: daysAgo(r.assessmentAt || r.createdAt), ageLabel: 'since assessment' }))] },
+    { key: 'assess', byDate: true, title: 'Assessments', hint: 'next 2 weeks. Once the time passes they move to Needs a quote.', tone: 'green',
+      items: [...new Map([...needQuote.filter((r) => r.assessmentAt), ...scheduled].map((r) => [r.id, r])).values()].map((r) => ({ ...r, kind: 'req', line: when(r.assessmentAt), age: null })) },
+    { key: 'contact-noreply', title: 'Waiting on them', hint: 'you reached out, no answer yet. Try again or let go.', tone: 'blue',
+      items: withContact.filter((r) => r.contact.state === 'noreply').map(reqItem) },
+    { key: 'qsent', title: 'Follow ups · price ranges', hint: 'range sent, waiting on their yes/no. Follow up after 2 days.', tone: 'blue',
+      items: qSent.map((r) => ({ ...r, kind: 'req', line: `${r.qual.lights ? '🎄 ' : ''}${range(r.qual)} · ${seen(r.qual)}`, age: daysAgo(r.qual.sentAt), ageLabel: daysAgo(r.qual.sentAt) >= 2 ? 'since sent · follow up' : 'since sent' })) },
+    { kind: 'quote', key: 'send', title: 'Quote changes requested', hint: 'they asked for changes, update + resend', tone: 'amber',
+      items: changes.map((q) => ({ ...q, kind: 'quote', line: 'They asked for changes', age: daysAgo(q.sentAt || q.createdAt), ageLabel: '' })) },
+    { kind: 'quote', key: 'out', title: 'Follow ups', hint: 'quote sent, waiting on a yes. Follow up after 3 days.', tone: 'blue', items: out.map((q) => ({ ...q, kind: 'quote', age: daysAgo(q.sentAt), ageLabel: 'since sent' })) },
   ];
   // Already tried today with no reply: nothing to do until tomorrow — sink to the bottom.
   const noreply = groups0.find((g) => g.key === 'contact-noreply');
   const triedToday = noreply.items.filter((x) => isToday(x.contact.lastAt));
   noreply.items = [...noreply.items.filter((x) => !isToday(x.contact.lastAt)), ...triedToday.map((x) => ({ ...x, dim: true }))];
   const groups = groups0;
-  const toDo = groups.filter((g) => ['contact-none', 'contact-replied', 'contact-noreply', 'overdue'].includes(g.key)).reduce((n, g) => n + g.items.length, 0) - triedToday.length;
+  const toDo = groups.filter((g) => ['reach', 'quote', 'contact-noreply', 'send', 'qphotos'].includes(g.key)).reduce((n, g) => n + g.items.length, 0) - triedToday.length;
+  // Qualification rate: of ranges answered, how many said yes. (Sold rate comes next.)
+  const allQ = [...Object.values(quals).filter((q) => q.stage === 'sent'), ...lightsEst.map((e) => ({ answer: e.said ? { a: 'yes' } : e.declined ? { a: 'no' } : null }))];
+  const answered = allQ.filter((q) => q.answer);
+  const qRate = answered.length ? Math.round(answered.filter((q) => q.answer.a === 'yes').length / answered.length * 100) : null;
   const toneCls = { red: 'text-red-600 dark:text-red-400', amber: 'text-amber-600 dark:text-amber-400', green: 'text-emerald-700 dark:text-emerald-300', blue: 'text-sky-700 dark:text-sky-300', muted: 'text-muted' };
 
   return (
     <section className="border-y border-card-border bg-card">
       <div className="flex items-center justify-between gap-2 px-4 pt-2">
-        <span className={`text-sm font-black ${toDo ? 'text-primary' : 'text-emerald-700 dark:text-emerald-300'}`}>{state.loading && !reqs.length ? '' : toDo ? `${toDo} to do` : 'All caught up ✓'}{triedToday.length > 0 && <span className="ml-2 text-xs font-semibold text-muted">+ {triedToday.length} tried today</span>}</span>
+        <span className={`text-sm font-black ${toDo ? 'text-primary' : 'text-emerald-700 dark:text-emerald-300'}`}>{state.loading && !reqs.length ? '' : toDo ? `${toDo} to do` : 'All caught up ✓'}{triedToday.length > 0 && <span className="ml-2 text-xs font-semibold text-muted">+ {triedToday.length} tried today</span>}{allQ.length > 0 && <span className="ml-3 text-xs font-semibold text-muted">· {allQ.length} ranges sent{qRate != null ? ` · ${qRate}% qualified (${answered.length} answered)` : ''}</span>}</span>
         <button onClick={() => load(true)} disabled={state.loading} title="Refresh from Jobber" className="p-1.5 rounded-lg text-muted hover:text-primary cursor-pointer disabled:opacity-50">
           <RefreshCw size={14} className={state.loading ? 'animate-spin' : ''} />
         </button>
@@ -267,58 +432,72 @@ export default function LeadsStep() {
         </div>
       )}
       {state.error && <p className="px-4 py-2 text-sm font-bold text-rose-500">{state.error}</p>}
-      <div className="px-4 py-3 max-w-4xl">
-        {groups.filter((g) => !g.hidden && g.items.length).map((g) => (
-          <div key={g.key} className={`mb-6 min-w-0 ${g.dim ? 'opacity-60' : ''}`}>
-            <p className={`text-[11px] font-black uppercase tracking-[0.15em] ${toneCls[g.tone]}`}>{g.title} · {g.items.length}</p>
-            {g.hint && <p className="text-[11px] text-muted mb-1">{g.hint}</p>}
-            <div className="divide-y divide-card-border">
-              {(g.byDate ? g.items : byService(g.items)).map((x) => {
-                const svc = serviceOf(`${x.title} ${x.need || ''}`);
-                const stale = g.key === 'out' && x.age >= 3;
-                const open = chatOpen === x.id;
-                return (
-                  <Fragment key={x.id}>
-                  <div onClick={(e) => { if (x.phone && !e.target.closest('a,button')) setChatOpen(open ? '' : x.id); }} className={`flex items-center gap-3 py-2 ${x.phone ? 'cursor-pointer hover:bg-surface-alt/60 rounded-lg' : ''} ${open ? 'bg-surface-alt/60 rounded-lg' : ''} ${x.dim && !open ? 'opacity-50' : ''}`} title={x.dim ? 'Tried today, nothing to do until tomorrow' : x.phone ? 'Tap to see your chat and reply' : undefined}>
-                    <span className={`w-10 h-10 shrink-0 flex items-center justify-center text-3xl leading-none ${svc?.startsWith('🎄') ? 'rounded-full bg-[#B3121F]/10 ring-1 ring-[#B3121F]/30' : svc?.startsWith('💡') ? 'rounded-full bg-amber-400/15 ring-1 ring-amber-500/40' : ''}`} title={svc ? svc.split(' ').slice(1).join(' ') : 'Service not known yet'}>{svc ? svc.split(' ')[0] : '❔'}</span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold text-primary truncate">
-                        {x.client}{x.kind === 'quote' && <span className="ml-1 font-semibold text-muted">#{x.number} · {money(x.total)}</span>}
-                      </p>
-                      <p className="text-xs text-muted truncate">
-                        {x.line || x.need || x.title || <span className="italic">No details, check Jobber</span>}
-                      </p>
-                      {x.kind === 'req' && x.contact && (() => {
-                        const h = Math.floor((Date.now() - new Date(x.createdAt)) / 36e5);
-                        const old = h < 48 ? `${h}h` : `${Math.floor(h / 24)}d`;
-                        const last = x.contact.days === 0 ? 'today' : `${x.contact.days}d ago`;
-                        const c = x.contact;
-                        return (
-                          <p className="mt-0.5 text-xs">
-                            {c.state === 'none' && <span className="font-black text-red-600 dark:text-red-400">Not contacted · waiting {old}</span>}
-                            {c.state === 'noreply' && <><span className="font-black text-primary">{c.tries} {c.tries === 1 ? 'try' : 'tries'}</span><span className="text-muted"> · {c.dayCount} {c.dayCount === 1 ? 'day' : 'days'} · last {last} · requested {old} ago</span></>}
-                            {c.state === 'replied' && <span className="font-black text-amber-600 dark:text-amber-400">They replied {last}</span>}
+      {qualifying && <QualifyModal req={qualifying} qual={quals[qualifying.id]} orgId={orgId} onClose={() => setQualifying(null)} onSaved={(v) => setQuals((m) => ({ ...m, [v.requestId]: v }))} />}
+      <div className="px-4 py-3 grid gap-x-6 lg:grid-cols-2 2xl:grid-cols-4">
+        {[['reach', 'contact-noreply'], ['qphotos', 'qno'], ['quote'], ['qsent', 'send', 'out'], ['assess']].map((keys) => keys.map((k) => groups.find((g) => g.key === k))).map((col, ci) => (
+          <div key={ci} className={`min-w-0 ${ci === 4 ? 'lg:col-span-2 2xl:col-span-4' : ''}`}>
+            {col.filter((g) => g && !g.hidden && (g.items.length || ['reach', 'qphotos', 'quote', 'out'].includes(g.key))).map((g) => (
+              <div key={g.key} className={`mb-6 min-w-0 ${g.dim ? 'opacity-60' : ''}`}>
+                <p className={`text-[11px] font-black uppercase tracking-[0.15em] ${toneCls[g.tone]}`}>{g.title}</p>
+                {g.hint && <p className="text-[11px] text-muted mb-1">{g.hint}</p>}
+                {g.key === 'assess' && <AssessCalendar items={g.items} />}
+                <div className="divide-y divide-card-border">
+                  {(g.key === 'assess' ? [] : g.byDate ? g.items : byService(g.items)).map((x) => {
+                    const svc = serviceOf(`${x.title} ${x.need || ''}`);
+                    const stale = g.key === 'out' && x.age >= 3;
+                    const open = chatOpen === x.id;
+                    return (
+                      <Fragment key={x.id}>
+                      <div onClick={(e) => { if (x.phone && !e.target.closest('a,button')) setChatOpen(open ? '' : x.id); }} className={`flex items-center gap-3 py-2 ${x.phone ? 'cursor-pointer hover:bg-surface-alt/60 rounded-lg' : ''} ${open ? 'bg-surface-alt/60 rounded-lg' : ''} ${x.dim && !open ? 'opacity-50' : ''}`} title={x.dim ? 'Tried today, nothing to do until tomorrow' : x.phone ? 'Tap to see your chat and reply' : undefined}>
+                        <span className={`w-10 h-10 shrink-0 flex items-center justify-center text-3xl leading-none ${svc?.startsWith('🎄') ? 'rounded-full bg-[#B3121F]/10 ring-1 ring-[#B3121F]/30' : svc?.startsWith('💡') ? 'rounded-full bg-amber-400/15 ring-1 ring-amber-500/40' : ''}`} title={svc ? svc.split(' ').slice(1).join(' ') : 'Service not known yet'}>{svc ? svc.split(' ')[0] : '❔'}</span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-bold text-primary truncate">
+                            {x.client}{x.kind === 'quote' && <span className="ml-1 font-semibold text-muted">#{x.number} · {money(x.total)}</span>}
                           </p>
-                        );
-                      })()}
-                      {x.age != null && !(x.kind === 'req' && x.contact) && (
-                        <p className={`text-[11px] font-bold ${x.age >= 3 || stale ? 'text-amber-600 dark:text-amber-400' : 'text-muted'}`}>
-                          {x.age === 0 ? 'today' : `${x.age}d`} {x.ageLabel}{stale ? ' · follow up' : ''}
-                        </p>
-                      )}
-                    </div>
-                    {x.phone && <a href={`openphone://message?number=${encodeURIComponent(`+1${last10(x.phone)}`)}`} title={`Text ${x.phone} in Quo`} className="shrink-0 p-1.5 rounded-lg text-muted hover:text-primary hover:bg-surface-alt"><MessageSquare size={14} /></a>}
-                    {x.kind === 'req' && x.contact?.state === 'noreply' && (
-                      <button onClick={() => doLetGo(x)} title="Let go: archive this request in Jobber" className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold text-muted hover:text-red-600 hover:bg-surface-alt cursor-pointer"><X size={12} />Let go</button>
-                    )}
-                    {x.kind === 'req' && /^(🎄|💡)/.test(svc || '') && <a href={`/lights-estimate?client=${encodeURIComponent(x.client)}&phone=${encodeURIComponent(x.phone || '')}`} title="Make a price-range page for them" className="shrink-0 rounded-lg px-2 py-1 text-xs font-bold text-white bg-[#B3121F] hover:brightness-110">$ Range</a>}
-                    {x.url && <a href={x.url} target="_blank" rel="noopener noreferrer" title="Open in Jobber" className="shrink-0 p-1.5 rounded-lg text-muted hover:text-primary hover:bg-surface-alt"><ExternalLink size={14} /></a>}
-                  </div>
-                  {open && <LeadChat phone={x.phone} name={String(x.client || '').split(' ')[0] || 'them'} token={token} />}
-                  </Fragment>
-                );
-              })}
-            </div>
+                          <p className="text-xs text-muted truncate">
+                            {x.line || x.need || x.title || <span className="italic">No details, check Jobber</span>}
+                          </p>
+                          {x.kind === 'req' && x.contact && (() => {
+                            const h = Math.floor((Date.now() - new Date(x.createdAt)) / 36e5);
+                            const old = h < 48 ? `${h}h` : `${Math.floor(h / 24)}d`;
+                            const last = x.contact.days === 0 ? 'today' : `${x.contact.days}d ago`;
+                            const c = x.contact;
+                            return (
+                              <p className="mt-0.5 text-xs">
+                                {c.state === 'none' && <span className="font-black text-red-600 dark:text-red-400">Not contacted · waiting {old}</span>}
+                                {c.state === 'noreply' && <><span className="font-black text-primary">{c.tries} {c.tries === 1 ? 'try' : 'tries'}</span><span className="text-muted"> · {c.dayCount} {c.dayCount === 1 ? 'day' : 'days'} · last {last} · requested {old} ago</span></>}
+                                {c.state === 'replied' && <span className="font-black text-amber-600 dark:text-amber-400">They replied {last}</span>}
+                              </p>
+                            );
+                          })()}
+                          {x.age != null && !(x.kind === 'req' && x.contact) && (
+                            <p className={`text-[11px] font-bold ${x.age >= 3 || stale ? 'text-amber-600 dark:text-amber-400' : 'text-muted'}`}>
+                              {x.age === 0 ? 'today' : `${x.age}d`} {x.ageLabel}{stale ? ' · follow up' : ''}
+                            </p>
+                          )}
+                        </div>
+                        {x.phone && <a href={`openphone://message?number=${encodeURIComponent(`+1${last10(x.phone)}`)}`} title={`Text ${x.phone} in Quo`} className="shrink-0 p-1.5 rounded-lg text-muted hover:text-primary hover:bg-surface-alt"><MessageSquare size={14} /></a>}
+                        {x.kind === 'req' && x.contact?.state === 'noreply' && (
+                          <button onClick={() => doLetGo(x)} title="Let go: archive this request in Jobber" className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold text-muted hover:text-red-600 hover:bg-surface-alt cursor-pointer"><X size={12} />Let go</button>
+                        )}
+                        {x.kind === 'req' && /^(🎄|💡)/.test(svc || '') && <a href={`/lights-estimate?client=${encodeURIComponent(x.client)}&phone=${encodeURIComponent(x.phone || '')}`} title="Make a price-range page for them" className="shrink-0 rounded-lg px-2 py-1 text-xs font-bold text-white bg-[#B3121F] hover:brightness-110">$ Range</a>}
+                        {(g.key === 'reach' || g.key === 'contact-noreply') && !/^(🎄|💡)/.test(svc || '') && <button onClick={() => setQualifying(x)} title="Ask for photos + send a price range" className="shrink-0 rounded-lg px-2 py-1 text-xs font-bold text-white bg-brand hover:brightness-110 cursor-pointer">Qualify</button>}
+                        {g.key === 'qphotos' && <button onClick={() => setQualifying(x)} title="Got their photos: enter the range" className="shrink-0 rounded-lg px-2 py-1 text-xs font-bold text-white bg-brand hover:brightness-110 cursor-pointer">$ Price it</button>}
+                        {g.key === 'qsent' && !x.qual.lights && <>
+                          <button onClick={() => setQualifying(x)} title="Edit range / copy the text again" className="shrink-0 rounded-lg px-2 py-1 text-xs font-bold text-muted hover:text-primary hover:bg-surface-alt cursor-pointer">Edit</button>
+                          <button onClick={() => setAnswer(x.qual, 'yes')} title="They said yes (mark qualified)" className="shrink-0 p-1.5 rounded-lg text-emerald-600 hover:bg-surface-alt cursor-pointer"><Check size={14} /></button>
+                          <button onClick={() => setAnswer(x.qual, 'no')} title="Not qualified" className="shrink-0 p-1.5 rounded-lg text-muted hover:text-red-600 hover:bg-surface-alt cursor-pointer"><X size={14} /></button>
+                        </>}
+                        {g.key === 'qno' && !x.qual.lights && <button onClick={() => setAnswer(x.qual, null)} title="Undo: back to waiting on their answer" className="shrink-0 rounded-lg px-2 py-1 text-xs font-bold text-muted hover:text-primary hover:bg-surface-alt cursor-pointer">Undo</button>}
+                        {x.url && <a href={x.url} target="_blank" rel="noopener noreferrer" title="Open in Jobber" className="shrink-0 p-1.5 rounded-lg text-muted hover:text-primary hover:bg-surface-alt"><ExternalLink size={14} /></a>}
+                      </div>
+                      {open && <LeadChat phone={x.phone} name={String(x.client || '').split(' ')[0] || 'them'} token={token} />}
+                      </Fragment>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         ))}
         {!state.loading && groups.every((g) => !g.items.length) && <p className="text-sm text-muted">No open leads.</p>}

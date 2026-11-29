@@ -203,6 +203,14 @@ export default async function handler(req, res) {
       return res.json(data);
     }
 
+    // Every transaction, grouped by the P&L account (category) it's booked to — same sort as QuickBooks → Profit and Loss Detail.
+    if (action === 'pnl-detail') {
+      const startDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.startDate || '') ? req.query.startDate : startOfMonth();
+      const endDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.endDate || '') ? req.query.endDate : today();
+      const data = await qbFetch(tokens, `reports/ProfitAndLossDetail?start_date=${startDate}&end_date=${endDate}&columns=tx_date,txn_type,doc_num,name,memo,split_acc,subt_nat_amount&minorversion=65`);
+      return res.json(data);
+    }
+
     if (action === 'balance-sheet') {
       const asOf = req.query.asOf || today();
       const data = await qbFetch(tokens, `reports/BalanceSheet?date_macro=This Fiscal Year-to-date&minorversion=65`);

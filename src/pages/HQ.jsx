@@ -20,6 +20,14 @@ const RANK = { red: 3, yellow: 2, green: 1, blue: 0 };
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const isLights = (t) => /\b(lights?|lites?|lighting)\b|christmas|holiday|\bc9\b/i.test(t || '');
 
+// Shows the last numbers right away (saved on this device), then swaps in fresh ones when they load.
+function useCached(key) {
+  const k = `hq-cache:${key}`;
+  const [v, setV] = useState(() => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } });
+  const set = (x) => { setV(x); try { if (x && Object.keys(x).length) localStorage.setItem(k, JSON.stringify(x)); } catch { /* full */ } };
+  return [v, set];
+}
+
 export default function HQ({ progress = {} }) {
   const navigate = useNavigate();
   const { session } = useAuth();
@@ -36,14 +44,14 @@ export default function HQ({ progress = {} }) {
   useEffect(() => { focusRef.current = focus; }, [focus]);
   // Escape = back out to the whole globe
   useEffect(() => { const onKey = (e) => { if (e.key === 'Escape' && focusRef.current) setFocus(null); }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, []);
-  const [leads, setLeads] = useState(null);
-  const [today, setToday] = useState(null);
+  const [leads, setLeads] = useCached('leads');
+  const [today, setToday] = useCached('today');
   const quotes = useJobberList('lights-quotes', 'quotes', true).quotes;
   const jobs = useJobberList('recent-jobs', 'jobs', true).jobs;
   const orders = useAppStore((s) => s.lightsOrders) || [];
   const applications = useAppStore((s) => s.applications) || [];
-  const [openQuotes, setOpenQuotes] = useState(null);
-  const [plansData, setPlansData] = useState(null);
+  const [openQuotes, setOpenQuotes] = useCached('open-quotes');
+  const [plansData, setPlansData] = useCached('plans');
   const planNotes = useAppStore((s) => s.planNotes);
   const recurring = useMemo(() => {
     if (!plansData) return null;
@@ -51,17 +59,17 @@ export default function HQ({ progress = {} }) {
     const mrr = onPlan.reduce((sum, c) => sum + c.jobs.filter((j) => j.recurring && j.active).reduce((n, j) => n + (j.monthly || 0), 0), 0);
     return { monthlyRecurringRevenue: Math.round(mrr), activeRecurringCount: onPlan.length };
   }, [plansData, planNotes]);
-  const [labor, setLabor] = useState(null);
+  const [labor, setLabor] = useCached('labor');
 
   useEffect(() => {
     if (!token) return;
-    fetch('/api/jobber-data?action=leads', { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json()).then(setLeads).catch(() => setLeads({}));
-    fetch('/api/jobber-data?action=today-visits').then((r) => r.json()).then(setToday).catch(() => setToday({}));
-    fetch('/api/jobber-data?action=open-quotes').then((r) => r.json()).then(setOpenQuotes).catch(() => setOpenQuotes({}));
+    fetch('/api/jobber-data?action=leads', { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json()).then(setLeads).catch(() => {});
+    fetch('/api/jobber-data?action=today-visits').then((r) => r.json()).then(setToday).catch(() => {});
+    fetch('/api/jobber-data?action=open-quotes').then((r) => r.json()).then(setOpenQuotes).catch(() => {});
     // Same source + math as Client Base (on a plan = active recurring job in Jobber).
-    fetch('/api/jobber-data?action=plans').then((r) => r.json()).then(setPlansData).catch(() => setPlansData({}));
+    fetch('/api/jobber-data?action=plans').then((r) => r.json()).then(setPlansData).catch(() => {});
     const d = new Date();
-    fetch(`/api/jobber-data?action=labor&start=${ymd(new Date(d.getFullYear(), d.getMonth(), 1))}&end=${ymd(d)}`).then((r) => r.json()).then(setLabor).catch(() => setLabor({}));
+    fetch(`/api/jobber-data?action=labor&start=${ymd(new Date(d.getFullYear(), d.getMonth(), 1))}&end=${ymd(d)}`).then((r) => r.json()).then(setLabor).catch(() => {});
   }, [token]);
 
   // One entry per building: label, big number, a short line, status color, where it goes.
@@ -310,9 +318,9 @@ export default function HQ({ progress = {} }) {
               { name: '🌿 Landscaping', color: '#A3E635', big: plansData ? money(landSold.total) : '…', bigLabel: `sold this month · ${landSold.n} job${landSold.n === 1 ? '' : 's'}`, rows: [[money(landOpen.total), `quotes out · ${landOpen.n} waiting`], [mix.ready ? money(mix.one) : '…', 'done this month']], path: '/landscaping' },
               { name: '🎄 Christmas Lights', color: '#00DF00', big: money(pipe.sold), bigLabel: `sold this season · ${pipe.wonN} clients`, rows: [[`${pipe.rate}%`, `close rate · ${money(pipe.open)} open`], [mix.ready ? money(mix.lights) : '…', 'done this month']], path: '/lights-quoter?view=sales' },
             ].map((x) => (
-              <button key={x.name} onClick={() => navigate(x.path)} className="rounded-xl border border-white/10 bg-white/[.03] hover:bg-white/[.07] p-3 text-left cursor-pointer" style={{ borderTop: `2px solid ${x.color}` }}>
+              <button key={x.name} onClick={() => navigate(x.path)} className="rounded-xl border border-white/10 bg-white/[.03] hover:bg-white/[.07] min-w-0 overflow-hidden p-3 text-left cursor-pointer" style={{ borderTop: `2px solid ${x.color}` }}>
                 <p className="text-sm font-black text-white">{x.name}</p>
-                <p className="text-2xl font-black mt-1" style={{ color: x.color }}>{x.big}</p>
+                <p className="text-lg sm:text-2xl font-black mt-1 leading-tight break-words" style={{ color: x.color }}>{x.big}</p>
                 <p className="text-[10px] text-white/50">{x.bigLabel}</p>
                 {x.rows.map(([v, l]) => (
                   <p key={l} className="text-xs text-white/60 mt-1.5"><b className="text-white">{v}</b> {l}</p>

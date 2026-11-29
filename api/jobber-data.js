@@ -2273,15 +2273,21 @@ async function handleLeads(req, res) {
   try {
     const d = await jobberQueryRetry(`{
       requests(first: 80) { nodes { id title createdAt requestStatus jobberWebUri
-        client { id name phones { number } } assessment { startAt completedAt } } }
+        client { id name phones { number } } property { address { street } } assessment { startAt completedAt } } }
       aq: quotes(first: 40, filter: { status: awaiting_response }) { nodes { id quoteNumber title sentAt createdAt quoteStatus jobberWebUri client { name phones { number } } amounts { total } } }
       cq: quotes(first: 20, filter: { status: changes_requested }) { nodes { id quoteNumber title sentAt createdAt quoteStatus jobberWebUri client { name phones { number } } amounts { total } } }
       dq: quotes(first: 20, filter: { status: draft }) { nodes { id quoteNumber title sentAt createdAt quoteStatus jobberWebUri client { name phones { number } } amounts { total } } }
+      rq: quotes(first: 50, sort: { key: CREATED_AT, direction: DESCENDING }) { nodes { createdAt quoteStatus client { id } } }
     }`);
+    // A quote made for the client after the request came in = request is handled, even if it
+    // wasn't converted from the request in Jobber (Jobber's API can't link them after the fact).
+    const quotedAt = {};
+    d.rq.nodes.filter((q) => q.quoteStatus !== 'archived' && q.client?.id).forEach((q) => { const t = new Date(q.createdAt).getTime(); if (!(quotedAt[q.client.id] > t)) quotedAt[q.client.id] = t; });
     const phone = (c) => c?.phones?.[0]?.number || '';
-    const requests = d.requests.nodes.filter((r) => !['archived', 'converted'].includes(r.requestStatus)).map((r) => ({
+    const requests = d.requests.nodes.filter((r) => !['archived', 'converted'].includes(r.requestStatus))
+      .filter((r) => !(quotedAt[r.client?.id] >= new Date(r.createdAt).getTime() - 864e5)).map((r) => ({
       id: r.id, status: r.requestStatus, createdAt: r.createdAt, title: r.title || '', client: r.client?.name || 'Unknown', phone: phone(r.client),
-      assessmentAt: r.assessment?.startAt || null, assessed: !!r.assessment?.completedAt, url: r.jobberWebUri,
+      assessmentAt: r.assessment?.startAt || null, assessed: !!r.assessment?.completedAt, url: r.jobberWebUri, street: r.property?.address?.street || '',
     }));
     const quotes = [...d.aq.nodes, ...d.cq.nodes, ...d.dq.nodes].map((q) => ({
       id: q.id, number: q.quoteNumber, status: q.quoteStatus, sentAt: q.sentAt, createdAt: q.createdAt, title: q.title || '',

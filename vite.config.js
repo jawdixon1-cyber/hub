@@ -78,6 +78,7 @@ export default defineConfig({
       '/rough-light-estimate': { target: 'http://localhost:3001', rewrite: () => '/api/app-state?key=lights-form' },
       '/rough-estimate-form': { target: 'http://localhost:3001', rewrite: () => '/api/app-state?key=lights-form' },
       // client estimate page is served by the API (live /lights/ page + their house)
+      '/range/': { target: 'http://localhost:3001', rewrite: (p) => `/api/app-state?key=range-page&token=${p.split('?')[0].split('/')[2] || ''}` },
       '/estimate/': { target: 'http://localhost:3001', rewrite: (p) => { const [path, q] = p.split('?'); return `/api/app-state?key=estimate-page&token=${path.split('/')[2] || ''}${q ? `&${q}` : ''}`; } },
     },
     watch: {
@@ -107,7 +108,7 @@ export default defineConfig({
       workbox: {
         navigateFallback: '/index.html',
         // pages served by the API (client estimate pages + lead form) must reach the server, not the app shell
-        navigateFallbackDenylist: [/^\/api\//, /^\/e(\/|$)/, /^\/estimate\//, /^\/q\//, /^\/rough-/, /^\/lights-start/, /^\/refer\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/e(\/|$)/, /^\/estimate\//, /^\/range\//, /^\/q\//, /^\/rough-/, /^\/lights-start/, /^\/refer\//],
         skipWaiting: true,
         clientsClaim: true,
         cleanupOutdatedCaches: true,
