@@ -20,7 +20,9 @@ function parse(report) {
           date: at(x.ColData, 'tx_date'), type: at(x.ColData, 'txn_type'), num: at(x.ColData, 'doc_num'), name: at(x.ColData, 'name'),
           memo: at(x.ColData, 'memo'), split: at(x.ColData, 'split_acc'), amount: Number(at(x.ColData, 'subt_nat_amount')) || 0,
         })).filter((x) => x.date && x.date !== 'Beginning Balance');
-        if (tx.length) groups.push({ section: path[0] || title, account: title || path[path.length - 1], tx, total: tx.reduce((t, x) => t + x.amount, 0) });
+        // Section = Income / Cost of Goods Sold / Expenses / Other… (skip the 'Ordinary Income/Expenses' wrapper).
+        const sec = [...path].reverse().find((x) => /^(income|cost of goods sold|expenses|other income|other expenses?)$/i.test(x)) || path[1] || path[0] || title;
+        if (tx.length) groups.push({ section: sec, account: title || path[path.length - 1], tx, total: tx.reduce((t, x) => t + x.amount, 0) });
         walk(r.Rows.Row, p);
       }
     }
