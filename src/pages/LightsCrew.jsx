@@ -259,12 +259,6 @@ export default function LightsCrew() {
               </div>
             );
           })()}
-          {(job.power || job.powerPhoto) && (
-            <div className="flex items-center gap-3 rounded-xl border border-yellow-400/40 bg-yellow-400/10 p-3">
-              {job.powerPhoto && <img src={job.powerPhoto} alt="Outlet" onClick={() => setBigImg(job.powerPhoto)} className="h-16 w-16 rounded-lg object-cover cursor-zoom-in" />}
-              <p className="text-base"><span className="font-bold text-yellow-300">🔌 Power:</span> {job.power || 'see photo'}</p>
-            </div>
-          )}
         </header>
 
         {/* 1 · Start checklist */}
