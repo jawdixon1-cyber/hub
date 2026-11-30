@@ -1634,13 +1634,27 @@ async function handleLightsCrew(req, res) {
             const pts = (Array.isArray(l?.pts) ? l.pts : []).slice(0, 60).map((q) => ({ x: n(q?.x), y: n(q?.y) }));
             const id = Math.min(999, Math.max(0, n(l?.id)));
             if (l?.k === 'zip') return { id, k: 'zip', s: 0, a: '', b: '', pts }; // zip cord, no lights
-            return { id, s: Math.min(999, Math.max(1, n(l?.s))), pts, a: l?.a === 'in' ? 'in' : 'male', b: l?.b === 'out' ? 'out' : l?.b === 'female' ? 'female' : '' };
+            return { id, ...(n(l?.v) ? { v: Math.min(9, n(l.v)) } : {}), s: Math.min(999, Math.max(1, n(l?.s))), pts, a: l?.a === 'in' ? 'in' : 'male', b: l?.b === 'out' ? 'out' : l?.b === 'female' ? 'female' : '' };
           }).filter((l) => l.pts.length >= 2),
         }));
-      const value = { photos, seq: Math.min(999, n(m.seq)), savedAt: new Date().toISOString() };
+      // Merge, don't replace: two crew phones draw at once. Only the photos this phone changed
+      // (m.changed = pids) or removed (m.removed) are applied on top of what's saved.
+      let outPhotos = photos;
+      let seq = Math.min(999, n(m.seq));
+      if (Array.isArray(m.changed) || Array.isArray(m.removed)) {
+        const { data: prevMap } = await db.from('app_state').select('value').eq('key', `lq-crewmap:${id}`).maybeSingle();
+        const prev = Array.isArray(prevMap?.value?.photos) ? prevMap.value.photos : [];
+        const changed = new Set((m.changed || []).map(String));
+        const removed = new Set((m.removed || []).map(String));
+        const mine = new Map(photos.map((p) => [p.pid, p]));
+        outPhotos = prev.filter((p) => !removed.has(p.pid)).map((p) => (changed.has(p.pid) && mine.has(p.pid) ? mine.get(p.pid) : p));
+        photos.forEach((p) => { if (changed.has(p.pid) && !outPhotos.some((q) => q.pid === p.pid)) outPhotos.push(p); });
+        seq = Math.max(seq, n(prevMap?.value?.seq));
+      }
+      const value = { photos: outPhotos, seq, savedAt: new Date().toISOString() };
       const { error: em } = await db.from('app_state').upsert({ key: `lq-crewmap:${id}`, value, ...org }, { onConflict: 'key' });
       if (em) return res.status(500).json({ error: 'Save failed' });
-      return res.json({ ok: true });
+      return res.json({ ok: true, map: value });
     }
     const { data: prevRow } = await db.from('app_state').select('value').eq('key', `lq-actual:${id}`).maybeSingle();
     const prev = prevRow?.value || {};

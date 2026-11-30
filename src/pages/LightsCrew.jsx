@@ -183,10 +183,26 @@ export default function LightsCrew() {
   const [upState, setUpState] = useState(''); // '', 'up', error text
   const picUrl = (pid, thumb = false) => localPics[pid] || `/api/app-state?key=lights-crew&token=${encodeURIComponent(token)}&cpic=${pid}${thumb ? '&t=1' : ''}`;
   const post = (body) => fetch(`/api/app-state?key=lights-crew&token=${encodeURIComponent(token)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  // Send only the photos this phone changed; the server merges them with the other phone's work
+  // and sends back the whole map (so both phones end up with everyone's lines).
+  const mapRef = useRef(crewMap);
+  mapRef.current = crewMap;
   const saveMap = (m) => {
+    const before = mapRef.current;
+    const was = new Map(before.photos.map((p) => [p.pid, p]));
+    const changed = m.photos.filter((p) => was.get(p.pid) !== p).map((p) => p.pid);
+    const removed = before.photos.filter((p) => !m.photos.some((q) => q.pid === p.pid)).map((p) => p.pid);
+    mapRef.current = m;
     setCrewMap(m);
     setSaveState('saving');
-    post({ map: m }).then((r) => setSaveState(r.ok ? 'saved' : 'error')).catch(() => setSaveState('error'));
+    post({ map: { ...m, changed, removed } })
+      .then(async (r) => {
+        setSaveState(r.ok ? 'saved' : 'error');
+        const j = r.ok ? await r.json().catch(() => null) : null;
+        // Take the merged map only if nothing changed here while saving.
+        if (j?.map?.photos && mapRef.current === m) { mapRef.current = j.map; setCrewMap(j.map); }
+      })
+      .catch(() => setSaveState('error'));
   };
   const addPhoto = async (file) => {
     if (!file) return;
@@ -197,14 +213,15 @@ export default function LightsCrew() {
       const r = await post({ pic: { pid, data, thumb } });
       if (!r.ok) throw new Error('Upload failed — check signal and try again.');
       setLocalPics((x) => ({ ...x, [pid]: data }));
-      const no = Math.min(99, crewMap.photos.reduce((a, p) => Math.max(a, p.no), 0) + 1);
-      saveMap({ ...crewMap, photos: [...crewMap.photos, { pid, no, w, h, lines: [] }] });
+      const no = Math.min(99, mapRef.current.photos.reduce((a, p) => Math.max(a, p.no), 0) + 1);
+      const cm = mapRef.current;
+      saveMap({ ...cm, photos: [...cm.photos, { pid, no, w, h, lines: [] }] });
       setDrawPid(pid);
       setUpState('');
     } catch (e) { setUpState(e.message || 'Upload failed'); }
   };
   const deletePhoto = (pid) => {
-    saveMap({ ...crewMap, photos: crewMap.photos.filter((p) => p.pid !== pid) });
+    saveMap({ ...mapRef.current, photos: mapRef.current.photos.filter((p) => p.pid !== pid) });
     post({ delPic: pid }).catch(() => {});
     setDrawPid('');
   };
