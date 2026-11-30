@@ -37,14 +37,14 @@ function Fold({ id, no, title, sub, open, onToggle, children }) {
   if (open && !seen) setSeen(true);
   const close = () => { onToggle(id); requestAnimationFrame(() => ref.current?.scrollIntoView({ block: 'start' })); };
   return (
-    <section ref={ref} className="rounded-2xl border border-white/10 overflow-hidden scroll-mt-3">
-      <button onClick={() => onToggle(id)} className="w-full flex items-center gap-3 px-4 py-4 bg-white/[0.05] text-left cursor-pointer active:bg-white/10">
+    <section ref={ref} className="rounded-2xl border border-white/10 overflow-hidden scroll-mt-14">
+      <button onClick={() => { onToggle(id); if (!open) requestAnimationFrame(() => ref.current?.scrollIntoView({ block: 'start' })); }} className="w-full flex items-center gap-3 px-4 py-4 bg-white/[0.05] text-left cursor-pointer active:bg-white/10">
         {no && <span className="w-9 h-9 shrink-0 rounded-full text-black text-lg font-extrabold flex items-center justify-center" style={{ background: GREEN }}>{no}</span>}
         <span className="flex-1"><span className="block text-xl font-extrabold">{title}</span>{sub && <span className="block text-sm text-white/60">{sub}</span>}</span>
         <span className={`text-2xl text-white/70 transition-transform ${open ? 'rotate-90' : ''}`}>›</span>
       </button>
       {seen && <div className={`p-3 sm:p-4 space-y-4 ${open ? '' : 'hidden'}`}>{children}
-        <button onClick={close} className="w-full h-14 rounded-xl bg-white/10 text-lg font-extrabold cursor-pointer active:bg-white/20">▲ Close {title.replace(/^\S+\s/, '').toLowerCase()}</button>
+        <button onClick={close} className="w-full h-14 rounded-xl bg-white/10 text-lg font-extrabold cursor-pointer active:bg-white/20">▲ Close {title.toLowerCase()}</button>
       </div>}
     </section>
   );
@@ -59,16 +59,61 @@ const GROUPS = [
 ];
 
 // Start / end of every lights job (checked on this phone).
-const START_LIST = [['aframe', 'Set up the A-frame sign'], ['vest', 'Put on your vest'], ['vest-stock', 'Vest stocked + organized: lots of males, females, clips']];
-const END_LIST = [['yard-sign', 'Place the yard sign'], ['aframe-up', 'Pick up the A-frame'], ['hangers', 'Door hangers on 10 houses']];
-function Checklist({ list, pre, checked, setChecked }) {
+const START_LIST = [['aframe', 'Set up the A-frame sign'], ['materials', 'Get all the materials out', 'MATS'], ['vest', 'Put on your vest'], ['vest-stock', 'Load your vest!', [['male', '10+ males on the RIGHT 😏 (always right)'], ['fem', '10+ females on the LEFT'], ['backs', '20+ backs'], ['own', 'Each one in its OWN section'], ['bulbs', '5 extra bulbs'], ['clips', '5 extra clips'], ['snips', 'Snips on one chest side'], ['phone', 'Phone on the OTHER chest side'], ['nothing', 'Nothing else in it!']]]];
+const END_LIST = [['yard-sign', 'Place the yard sign'], ['hangers', 'Door hangers on 10 houses'], ['aframe-up', 'Pick up the A-frame']];
+// Plug lines with this job's amount + type, e.g. "10+ black males on the RIGHT".
+function plugLabel(label, materials, re) {
+  const m = (materials || []).find((x) => re.test(x.name)); // \bmale\b never matches "female"
+  if (!m) return label;
+  const color = (m.name.match(/\b(black|white|green|brown)\b/i) || [])[1]?.toLowerCase() || '';
+  return label.replace(/^10\+ (males|females)/, `${Math.max(10, Number(m.qty) || 0)}+ ${color ? `${color} ` : ''}$1`);
+}
+// One checkbox look everywhere (rounded outline, green with ✓ when done).
+function Box({ on, small = false }) {
+  return <span className={`${small ? 'w-6 h-6' : 'w-7 h-7'} shrink-0 rounded-md flex items-center justify-center text-sm font-extrabold ${on ? 'text-black' : 'border-2 border-white/40'}`} style={on ? { background: GREEN } : undefined}>{on ? '✓' : ''}</span>;
+}
+function Checklist({ list, pre, checked, setChecked, materials, mats }) {
   return (
     <div className="rounded-2xl border border-white/10 divide-y divide-white/10 overflow-hidden">
-      {list.map(([k, label]) => {
+      {list.map(([k, label, subs]) => {
         const id = `${pre}:${k}`;
+        if (subs === 'MATS' && mats) {
+          const all = mats.total > 0 && mats.done === mats.total;
+          return (
+            <div key={k} className="px-4 py-3">
+              <p className={`flex items-center gap-3 text-lg font-semibold ${all ? 'opacity-50 line-through' : ''}`}>
+                <Box on={all} />
+                <span className="flex-1">📦 {label}</span><span className="text-sm font-normal text-white/60">{mats.done}/{mats.total}</span>
+              </p>
+              <div className="mt-1">{mats.node}</div>
+            </div>
+          );
+        }
+        if (subs) {
+          // Parent is done when every sub-check is done.
+          const subId = (sk) => `${id}:${sk}`;
+          const n = subs.filter(([sk]) => checked[subId(sk)]).length;
+          const flip = (sk, v) => setChecked((c) => { const x = { ...c, [subId(sk)]: v }; x[id] = subs.every(([q]) => x[subId(q)]); return x; });
+          return (
+            <div key={k} className="px-4 py-3">
+              <p className={`flex items-center gap-3 text-lg font-semibold ${checked[id] ? 'opacity-50 line-through' : ''}`}>
+                <Box on={!!checked[id]} />
+                <span className="flex-1">{label}</span><span className="text-sm font-normal text-white/60 no-underline">{n}/{subs.length}</span>
+              </p>
+              <div className="mt-2 ml-3 pl-4 border-l-2 border-white/15 space-y-0.5">
+                {subs.map(([sk, sl]) => (
+                  <label key={sk} className={`flex items-center gap-3 py-2 cursor-pointer ${checked[subId(sk)] ? 'opacity-50' : ''}`}>
+                    <input type="checkbox" checked={!!checked[subId(sk)]} onChange={(e) => flip(sk, e.target.checked)} className="sr-only" /><Box small on={!!checked[subId(sk)]} />
+                    <span className={`text-base font-semibold ${checked[subId(sk)] ? 'line-through' : ''}`}>{sk === 'male' ? plugLabel(sl, materials, /\bmale\b/i) : sk === 'fem' ? plugLabel(sl, materials, /female/i) : sl}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          );
+        }
         return (
           <label key={k} className={`flex items-center gap-3 px-4 py-4 cursor-pointer ${checked[id] ? 'opacity-50' : ''}`}>
-            <input type="checkbox" checked={!!checked[id]} onChange={(e) => setChecked((c) => ({ ...c, [id]: e.target.checked }))} className="w-7 h-7 shrink-0 accent-[#00DF00]" />
+            <input type="checkbox" checked={!!checked[id]} onChange={(e) => setChecked((c) => ({ ...c, [id]: e.target.checked }))} className="sr-only" /><Box on={!!checked[id]} />
             <span className={`flex-1 text-lg font-semibold leading-tight ${checked[id] ? 'line-through' : ''}`}>{label}</span>
           </label>
         );
@@ -89,8 +134,10 @@ export default function LightsCrew() {
   useEffect(() => { try { localStorage.setItem(checkKey, JSON.stringify(checked)); } catch { /* ignore */ } }, [checkKey, checked]);
   // Measurer's numbers, typed on the roof and saved to the Hub (shared by both crew phones):
   // actual = feet per strand ("side-line") / zip ("zside-jump"); parts = each strand's pieces; done = strand finished.
-  const [fold, setFold] = useState(() => { try { return JSON.parse(localStorage.getItem('crew-fold') || '{}'); } catch { return {}; } });
-  const toggleFold = (k) => setFold((f) => { const n = { ...f, [k]: !f[k] }; try { localStorage.setItem('crew-fold', JSON.stringify(n)); } catch { /* ignore */ } return n; });
+  // Only one step open: an older saved state could have several open, so keep just the first.
+  const [fold, setFold] = useState(() => { try { const f = JSON.parse(localStorage.getItem('crew-fold') || '{}'); const k = ['start', 'plan', 'strands', 'end'].find((x) => f[x]); return k ? { [k]: true } : {}; } catch { return {}; } });
+  // One step open at a time: opening a step closes the others.
+  const toggleFold = (k) => setFold((f) => { const n = { [k]: !f[k] }; try { localStorage.setItem('crew-fold', JSON.stringify(n)); } catch { /* ignore */ } return n; });
   const [edits, setEdits] = useState({});
   const [parts, setParts] = useState({});
   const [doneMap, setDoneMap] = useState({});
@@ -188,11 +235,16 @@ export default function LightsCrew() {
   };
   const markDone = (x) => { const d = Object.fromEntries(x.runs.map((r) => [r.key, true])); setDoneMap((m) => ({ ...m, ...d })); queue({ done: d }); };
 
+  // Show the last copy saved on this phone right away, then swap in the fresh one.
   useEffect(() => {
+    const ck = `crew-job:${token}`;
+    const apply = (j) => { setJob(j); setParts(j.parts || {}); setDoneMap(j.done || {}); setJoins(j.groups || []); setCrewMap(j.crewMap || { photos: [], seq: 0 }); };
+    let had = false;
+    try { const c = JSON.parse(localStorage.getItem(ck) || 'null'); if (c?.client != null) { apply(c); had = true; } } catch { /* ignore */ }
     fetch(`/api/app-state?key=lights-crew&token=${encodeURIComponent(token)}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 404 ? 'This team link isn’t valid anymore.' : 'Couldn’t load the job.'))))
-      .then((j) => { setJob(j); setParts(j.parts || {}); setDoneMap(j.done || {}); setJoins(j.groups || []); setCrewMap(j.crewMap || { photos: [], seq: 0 }); })
-      .catch((e) => setError(e.message));
+      .then((j) => { apply(j); try { localStorage.setItem(ck, JSON.stringify(j)); } catch { /* full */ } })
+      .catch((e) => { if (!had) setError(e.message); });
   }, [token]);
 
   const sides = job?.sides || [];
@@ -238,57 +290,59 @@ export default function LightsCrew() {
         <header className="space-y-3">
           <div className="flex items-center justify-between">
             <img src="/holiday-logo.png" alt="Hey Jude's" className="h-9 w-auto" />
-            <span className="rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wide text-black" style={{ background: GREEN }}>Team view</span>
           </div>
-          {/* Page title: client + street; tap for directions */}
+          {/* Job card: who, where (tap for directions), how long */}
           {(() => {
             const [street] = (job.address || '').split(', ');
-            const inner = (
-              <>
-                <h1 className="text-3xl sm:text-4xl font-extrabold leading-tight break-words"><span className="capitalize">{job.client}</span>{street && <span className="text-white/90"> · {street}</span>}</h1>
-              </>
-            );
-            return job.address ? <a href={`https://maps.apple.com/?q=${encodeURIComponent(job.address)}`} className="block active:opacity-70">{inner}</a> : inner;
-          })()}
-          {job.installManHours > 0 && (() => {
             const half = (n) => Math.max(0.5, Math.round(n * 2) / 2);
+            const row = 'flex items-center gap-2.5 px-3 py-2';
             return (
-              <div className="flex items-center gap-3 rounded-xl border border-[#00DF00]/40 bg-[#00DF00]/10 p-3">
-                <span className="text-3xl">⏱️</span>
-                <p className="text-base leading-snug">With <b>2 people</b>, you should finish in about <b className="text-xl whitespace-nowrap" style={{ color: GREEN }}>{half(job.installManHours / 2)} hours</b><span className="block text-sm text-white/60">{half(job.installManHours)} man-hours total</span></p>
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] divide-y divide-white/10 overflow-hidden">
+                <div className={row}><span className="text-base w-5 text-center">👤</span><h1 className="text-base font-extrabold leading-tight capitalize">{job.client}</h1></div>
+                {street && (
+                  <a href={`https://maps.apple.com/?q=${encodeURIComponent(job.address)}`} className={`${row} active:bg-white/10`}>
+                    <span className="text-base w-5 text-center">📍</span><span className="flex-1 text-sm font-semibold leading-tight">{street}</span>
+                  </a>
+                )}
+                {job.installManHours > 0 && (
+                  <div className={row}><span className="text-base w-5 text-center">⏱️</span>
+                    <span className="text-sm font-semibold leading-tight"><span style={{ color: GREEN }}>{half(job.installManHours / 2)} hours</span> with 2 people <span className="font-normal text-white/60"> · {half(job.installManHours)} man-hours</span></span>
+                  </div>
+                )}
               </div>
             );
           })()}
         </header>
 
         {/* 1 · Start checklist */}
-        <Fold id="start" no={1} title="✅ Start checklist" sub={`${START_LIST.filter(([k]) => checked[`start:${k}`]).length} of ${START_LIST.length} done`} open={fold.start} onToggle={toggleFold}>
-          <Checklist list={START_LIST} pre="start" checked={checked} setChecked={setChecked} />
+        <Fold id="start" no={1} title="Start checklist" open={fold.start} onToggle={toggleFold}>
+          <Checklist list={START_LIST} pre="start" checked={checked} setChecked={setChecked} materials={job.materials}
+            mats={{ done, total: job.materials.length, node: (
+            <div className="ml-3 pl-4 border-l-2 border-white/15">
+              {groups.map(([label, items]) => (
+                <div key={label}>
+                  <p className="pt-2 pb-0.5 text-xs font-bold uppercase tracking-wide text-white/50">{label}</p>
+                  {items.map((m) => (
+                    <label key={m.id} className={`flex items-center gap-3 py-2 cursor-pointer ${checked[m.id] ? 'opacity-50' : ''}`}>
+                      <input type="checkbox" checked={!!checked[m.id]} onChange={(e) => setChecked((c) => ({ ...c, [m.id]: e.target.checked }))} className="sr-only" /><Box small on={!!checked[m.id]} />
+                      {m.image ? <img src={m.image} alt="" loading="lazy" decoding="async" className="w-11 h-11 rounded-lg object-cover bg-white shrink-0" /> : <span className="w-11 h-11 rounded-lg bg-white/10 shrink-0" />}
+                      <span className={`flex-1 text-base font-semibold leading-tight ${checked[m.id] ? 'line-through' : ''}`}>{(() => { const k = kindOf(m); const bag = k === 'bulb' ? 25 : k === 'clip' ? 100 : 0;
+                        if (bag) { const n = Math.ceil(m.qty / bag); return `${n} bag${n === 1 ? '' : 's'} of ${m.name} (${m.qty} ${k === 'bulb' ? 'bulbs' : 'clips'})`; }
+                        if (k === 'wire') return `1 spool of ${m.name} (${m.qty} ft)`;
+                        return `${m.qty}${m.unit && m.unit !== 'ea' ? ` ${m.unit}` : ''} ${m.name}`; })()}{m.note && <span className="block text-xs font-normal text-white/60">{m.note}</span>}</span>
+                    </label>
+                  ))}
+                </div>
+              ))}
+              {!job.materials.length && <p className="py-2 text-white/60">No materials on this job yet.</p>}
+            </div>) }} />
         </Fold>
 
         {/* 2 · The plan (Jude's) + materials — tap to open */}
-        <Fold id="plan" no={2} title="🗺 Plan & materials" sub={`${sides.length} section${sides.length === 1 ? '' : 's'}${job.extras.length ? ` · ${job.extras.length} extra${job.extras.length === 1 ? '' : 's'}` : ''}`} open={fold.plan} onToggle={toggleFold}>
+        <Fold id="plan" no={2} title="Plan" open={fold.plan} onToggle={toggleFold}>
             {design && (
               <div className="rounded-xl bg-white/10 px-3 py-2.5 text-base">💡 <span className="font-bold">Bulbs:</span> {job.style === 'custom' ? `Custom: ${job.customColor || 'ask Jude'}` : design.label}</div>
             )}
-            {/* Materials first — what to load */}
-            <div className="flex items-baseline justify-between"><h3 className="text-lg font-extrabold">📦 Materials</h3><span className="text-sm text-white/60">{done} of {job.materials.length} loaded</span></div>
-          {groups.map(([label, items]) => (
-            <div key={label} className="rounded-2xl border border-white/10 overflow-hidden">
-              <p className="px-4 py-2.5 bg-white/[0.06] font-bold">{label}</p>
-              <div className="divide-y divide-white/10">
-                {items.map((m) => (
-                  <label key={m.id} className={`flex items-center gap-3 px-4 py-3 cursor-pointer ${checked[m.id] ? 'opacity-50' : ''}`}>
-                    <input type="checkbox" checked={!!checked[m.id]} onChange={(e) => setChecked((c) => ({ ...c, [m.id]: e.target.checked }))} className="w-6 h-6 accent-[#00DF00]" />
-                    {m.image ? <img src={m.image} alt="" loading="lazy" decoding="async" className="w-11 h-11 rounded-lg object-cover bg-white shrink-0" /> : <span className="w-11 h-11 rounded-lg bg-white/10 shrink-0" />}
-                    <span className={`flex-1 font-semibold leading-tight ${checked[m.id] ? 'line-through' : ''}`}>{m.name}{m.note && <span className="block text-xs font-normal text-white/60">{m.note}</span>}</span>
-                    <span className="shrink-0 text-lg font-extrabold tabular-nums">{m.qty}<span className="text-sm font-normal text-white/60"> {m.unit}</span></span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          ))}
-          {!job.materials.length && <p className="text-white/60">No materials on this job yet.</p>}
             {/* Every section top to bottom, in order — just scroll. Tap one for full screen. */}
             {sides.map((sd, i) => (
               <div key={i} className="space-y-1.5">
@@ -321,9 +375,23 @@ export default function LightsCrew() {
         </Fold>
 
         {/* Strands: crew photos + measuring */}
-        <section className="rounded-2xl border border-white/10 overflow-hidden">
-          <div className="flex items-center gap-3 px-4 py-4 bg-white/[0.05]"><span className="w-9 h-9 shrink-0 rounded-full text-black text-lg font-extrabold flex items-center justify-center" style={{ background: GREEN }}>3</span><span className="flex-1"><span className="block text-xl font-extrabold">🧵 Strands</span><span className="block text-sm text-white/60">Photos → draw → measure</span></span></div>
+        <Fold id="strands" no={3} title="Strand plan" sub="Photos → draw → measure" open={fold.strands} onToggle={toggleFold}>
+          <div className="-mx-3 sm:-mx-4">
           <div className="divide-y divide-white/10">
+            {/* The plan, right here while they draw + measure. Swipe sideways, tap for full screen. */}
+            {sides.length > 0 && (
+              <div className="p-3 sm:p-4 space-y-2">
+                <p className="text-base font-bold">🗺 The plan <span className="text-sm font-normal text-white/60">· swipe · tap to zoom</span></p>
+                <div className="flex gap-2 overflow-x-auto snap-x snap-mandatory -mx-3 px-3 sm:mx-0 sm:px-0 pb-1">
+                  {sides.map((sd, i) => (
+                    <button key={i} onClick={() => { setAt(i); setFull(true); }} className="relative shrink-0 w-[80%] sm:w-[45%] snap-start rounded-xl overflow-hidden border border-white/10 cursor-zoom-in">
+                      <PlanPhoto side={sd} />
+                      <span className="absolute top-1.5 left-1.5 rounded-md bg-black/75 px-2 py-0.5 text-sm font-bold">Section {i + 1}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {/* Site photos: the crew draws the real strands here */}
             <div className="p-3 sm:p-4 space-y-3">
               <div>
@@ -410,26 +478,26 @@ export default function LightsCrew() {
             )}
             {saveState && <p className={`px-4 py-2.5 text-sm font-semibold ${saveState === 'error' ? 'text-red-400' : 'text-white/70'}`}>{saveLabel(saveState)}</p>}
           </div>
-        </section>
+          </div>
+        </Fold>
 
         {/* 4 · End checklist */}
-        <Fold id="end" no={4} title="🏁 End checklist" sub={`${END_LIST.filter(([k]) => checked[`end:${k}`]).length} of ${END_LIST.length} done`} open={fold.end} onToggle={toggleFold}>
+        <Fold id="end" no={4} title="End checklist" open={fold.end} onToggle={toggleFold}>
           <Checklist list={END_LIST} pre="end" checked={checked} setChecked={setChecked} />
         </Fold>
 
         {/* 5 · Install */}
         {(() => {
-          const ready = [...START_LIST.map(([k]) => `start:${k}`), ...END_LIST.map(([k]) => `end:${k}`)].every((k) => checked[k]);
+          const ready = [...START_LIST.filter(([k]) => k !== 'materials').map(([k]) => `start:${k}`), ...END_LIST.map(([k]) => `end:${k}`)].every((k) => checked[k]) && done === job.materials.length;
           const at = installedAt || job.installedAt;
           return (
             <section className="rounded-2xl border border-white/10 p-4 space-y-3">
               <div className="flex items-center gap-3">
                 <span className="w-9 h-9 shrink-0 rounded-full text-black text-lg font-extrabold flex items-center justify-center" style={{ background: GREEN }}>5</span>
-                <span className="block text-xl font-extrabold">🎄 Install</span>
+                <span className="block text-xl font-extrabold">Install</span>
               </div>
               {at ? <p className="h-16 rounded-xl flex items-center justify-center text-xl font-extrabold text-black" style={{ background: GREEN }}>✓ Installed · Jude got it</p>
                 : <button onClick={pressInstall} disabled={!ready || installing} className="w-full h-16 rounded-xl text-black text-xl font-extrabold cursor-pointer disabled:opacity-40" style={{ background: GREEN }}>{installing ? 'Sending…' : 'Press Install'}</button>}
-              {!at && !ready && <p className="text-sm text-white/60">Check off steps 1 and 4 first.</p>}
               {installErr && <p className="text-sm font-semibold text-red-400">{installErr}</p>}
             </section>
           );

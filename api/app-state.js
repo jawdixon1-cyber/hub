@@ -1568,10 +1568,21 @@ async function handleLightsCrew(req, res) {
   const token = String(req.query.token || '');
   if (!/^[A-Za-z0-9_-]{20,}$/.test(token)) return res.status(404).json({ error: 'Not found' });
   const db = getSupabaseAdmin();
-  const { data: metaRow, error } = await db.from('app_state').select('key, value, org_id')
-    .like('key', 'lq-meta:%').eq('value->>crewToken', token).maybeSingle();
-  if (error) return res.status(500).json({ error: 'Lookup failed' });
-  if (!metaRow) return res.status(404).json({ error: 'Not found' });
+  // Fast path: token → quote id index row (the scan over every quote's meta is slow on a cold start).
+  let metaRow = null;
+  const { data: idx } = await db.from('app_state').select('value').eq('key', `lq-crewtok:${token}`).maybeSingle();
+  if (idx?.value?.id) {
+    const { data: m } = await db.from('app_state').select('key, value, org_id').eq('key', `lq-meta:${idx.value.id}`).maybeSingle();
+    if (m?.value?.crewToken === token) metaRow = m;
+  }
+  if (!metaRow) {
+    const { data: m, error } = await db.from('app_state').select('key, value, org_id')
+      .like('key', 'lq-meta:%').eq('value->>crewToken', token).maybeSingle();
+    if (error) return res.status(500).json({ error: 'Lookup failed' });
+    if (!m) return res.status(404).json({ error: 'Not found' });
+    metaRow = m;
+    await db.from('app_state').upsert({ key: `lq-crewtok:${token}`, value: { id: m.key.slice('lq-meta:'.length) }, ...(m.org_id ? { org_id: m.org_id } : {}) }, { onConflict: 'key' });
+  }
   const q = metaRow.value;
   const id = metaRow.key.slice('lq-meta:'.length);
   // POST: the crew saves what they actually measured on the roof → its own row (the quote is never touched).
@@ -1654,6 +1665,23 @@ async function handleLightsCrew(req, res) {
     if (e2) return res.status(500).json({ error: 'Save failed' });
     return res.json({ ok: true, savedAt: value.savedAt });
   }
+  // GET …&mimg=<supply id>&v=… → one material's picture (cached in its own row; the supplies list is big).
+  if (req.query.mimg != null) {
+    const mid = String(req.query.mimg).slice(0, 80); const v = String(req.query.v || '');
+    const { data: c } = await db.from('app_state').select('value').eq('key', `lq-matimg:${mid}`).maybeSingle();
+    let src = c?.value?.v === v ? c.value.src : '';
+    if (!src) {
+      const { data: sr } = await db.from('app_state').select('value').eq('key', 'greenteam-lightsSupplies').maybeSingle();
+      src = (Array.isArray(sr?.value) ? sr.value : []).find((x) => x.id === mid)?.image || '';
+      if (src) await db.from('app_state').upsert({ key: `lq-matimg:${mid}`, value: { v, src }, ...(metaRow.org_id ? { org_id: metaRow.org_id } : {}) }, { onConflict: 'key' });
+      else return res.status(404).end();
+    }
+    const m = /^data:(image\/[a-z+]+);base64,(.+)$/s.exec(src);
+    if (!m) return res.status(404).end();
+    res.setHeader('Content-Type', m[1]);
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    return res.status(200).send(Buffer.from(m[2], 'base64'));
+  }
   // GET …&cpic=<pid> → one crew photo.
   if (req.query.cpic != null) {
     const pid = String(req.query.cpic);
@@ -1691,6 +1719,12 @@ async function handleLightsCrew(req, res) {
   }
   // The plan without photos, cached in its own small row and rebuilt only when the quote's photos row changes
   // (pulling every photo out of the database takes 5–8 s).
+  // Everything else at once (supplies/measurements/map don't depend on the plan).
+  const restP = Promise.all([
+    db.from('app_state').select('value').eq('key', 'greenteam-lightsSupplies').maybeSingle(),
+    db.from('app_state').select('value').eq('key', `lq-actual:${id}`).maybeSingle(),
+    db.from('app_state').select('value').eq('key', `lq-crewmap:${id}`).maybeSingle(),
+  ]);
   const [{ data: stampRow }, { data: cacheRow }] = await Promise.all([
     db.from('app_state').select('updated_at').eq('key', `lq-data:${id}`).maybeSingle(),
     db.from('app_state').select('value').eq('key', `lq-crewplan:${id}`).maybeSingle(),
@@ -1717,11 +1751,7 @@ async function handleLightsCrew(req, res) {
     }
   }
   const photoUrl = (ix) => `/api/app-state?key=lights-crew&token=${encodeURIComponent(token)}&photo=${ix}&v=${encodeURIComponent(stamp)}`;
-  const [{ data: suppliesRow }, { data: actualRow }, { data: mapRow }] = await Promise.all([
-    db.from('app_state').select('value').eq('key', 'greenteam-lightsSupplies').maybeSingle(),
-    db.from('app_state').select('value').eq('key', `lq-actual:${id}`).maybeSingle(),
-    db.from('app_state').select('value').eq('key', `lq-crewmap:${id}`).maybeSingle(),
-  ]);
+  const [{ data: suppliesRow }, { data: actualRow }, { data: mapRow }] = await restP;
   const supplies = Array.isArray(suppliesRow?.value) ? suppliesRow.value : [];
   // Same as the quote screen: a timer + 10 male / 10 female plugs (black) unless the quote already has that kind.
   const mats = { ...(q.materials || {}) };
@@ -1732,11 +1762,18 @@ async function handleLightsCrew(req, res) {
     const it = supplies.find((s) => match(s.name) && /black/i.test(s.name)) || supplies.find((s) => match(s.name));
     if (it) mats[it.id] = qty;
   });
+  // Pictures go by URL (cached on the phone), not inside the JSON. v changes when the picture does.
+  const imgUrl = (itemId, img) => {
+    if (!img) return '';
+    if (!/^data:/.test(img)) return img;
+    let h = 0; for (let i = 0; i < img.length; i += 97) h = (h * 31 + img.charCodeAt(i)) | 0;
+    return `/api/app-state?key=lights-crew&token=${encodeURIComponent(token)}&mimg=${encodeURIComponent(itemId)}&v=${img.length}-${(h >>> 0).toString(36)}`;
+  };
   const materials = Object.entries(mats)
     .filter(([, qty]) => Number(qty) > 0)
     .map(([itemId, qty]) => {
       const it = supplies.find((s) => s.id === itemId);
-      return { id: itemId, name: it?.name || itemId, unit: it?.unit || 'ea', qty: Number(qty), image: it?.image || '', note: q.matNotes?.[itemId] || '' };
+      return { id: itemId, name: it?.name || itemId, unit: it?.unit || 'ea', qty: Number(qty), image: imgUrl(itemId, it?.image), note: q.matNotes?.[itemId] || '' };
     });
   const sides = plan.sides.map(({ ai, ...sd }) => ({ plain: photoUrl(ai), ...sd }));
   res.setHeader('Cache-Control', 'no-store');
