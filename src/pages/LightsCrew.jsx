@@ -135,7 +135,7 @@ export default function LightsCrew() {
   // Measurer's numbers, typed on the roof and saved to the Hub (shared by both crew phones):
   // actual = feet per strand ("side-line") / zip ("zside-jump"); parts = each strand's pieces; done = strand finished.
   // Only one step open: an older saved state could have several open, so keep just the first.
-  const [fold, setFold] = useState(() => { try { const f = JSON.parse(localStorage.getItem('crew-fold') || '{}'); const k = ['start', 'plan', 'strands', 'end'].find((x) => f[x]); return k ? { [k]: true } : {}; } catch { return {}; } });
+  const [fold, setFold] = useState(() => { try { const f = JSON.parse(localStorage.getItem('crew-fold') || '{}'); const k = ['start', 'strands', 'end'].find((x) => f[x]); return k ? { [k]: true } : {}; } catch { return {}; } });
   // One step open at a time: opening a step closes the others.
   const toggleFold = (k) => setFold((f) => { const n = { [k]: !f[k] }; try { localStorage.setItem('crew-fold', JSON.stringify(n)); } catch { /* ignore */ } return n; });
   const [edits, setEdits] = useState({});
@@ -338,20 +338,26 @@ export default function LightsCrew() {
             </div>) }} />
         </Fold>
 
-        {/* 2 · The plan (Jude's) + materials — tap to open */}
-        <Fold id="plan" no={2} title="Plan" open={fold.plan} onToggle={toggleFold}>
+
+        {/* Strands: crew photos + measuring */}
+        <Fold id="strands" no={2} title="Strand plan" sub="Photos → draw → measure" open={fold.strands} onToggle={toggleFold}>
+          <div className="-mx-3 sm:-mx-4">
+          <div className="divide-y divide-white/10">
+            {/* The plan, right here while they draw + measure. Swipe sideways, tap for full screen. */}
+            {sides.length > 0 && (
+              <div className="p-3 sm:p-4 space-y-2">
+                <p className="text-base font-bold">🗺 Plan <span className="text-sm font-normal text-white/60">· swipe · tap to zoom</span></p>
+                <div className="flex gap-2 overflow-x-auto snap-x snap-mandatory -mx-3 px-3 sm:mx-0 sm:px-0 pb-1">
+                  {sides.map((sd, i) => (
+                    <button key={i} onClick={() => { setAt(i); setFull(true); }} className="relative shrink-0 w-[80%] sm:w-[45%] snap-start rounded-xl overflow-hidden border border-white/10 cursor-zoom-in">
+                      <PlanPhoto side={sd} />
+                      <span className="absolute top-1.5 left-1.5 rounded-md bg-black/75 px-2 py-0.5 text-sm font-bold">Section {i + 1}</span>
+                    </button>
+                  ))}
+                </div>
             {design && (
               <div className="rounded-xl bg-white/10 px-3 py-2.5 text-base">💡 <span className="font-bold">Bulbs:</span> {job.style === 'custom' ? `Custom: ${job.customColor || 'ask Jude'}` : design.label}</div>
             )}
-            {/* Every section top to bottom, in order — just scroll. Tap one for full screen. */}
-            {sides.map((sd, i) => (
-              <div key={i} className="space-y-1.5">
-                <p className="text-base font-bold">Section {i + 1}{sides.length > 1 ? <span className="text-white/50 font-normal"> of {sides.length}</span> : null}</p>
-                <button onClick={() => { setAt(i); setFull(true); }} className="block -mx-3 w-[calc(100%+1.5rem)] sm:mx-0 sm:w-full overflow-hidden sm:rounded-xl border-y sm:border border-white/10 cursor-zoom-in">
-                  <PlanPhoto side={sd} />
-                </button>
-              </div>
-            ))}
             {job.extras.length > 0 && (
               <div className="space-y-2">
                 <h3 className="text-lg font-extrabold">Extras</h3>
@@ -371,25 +377,6 @@ export default function LightsCrew() {
               })}
               </div>
             )}
-            {!sides.length && <p className="text-white/60">No plan photos on this job.</p>}
-        </Fold>
-
-        {/* Strands: crew photos + measuring */}
-        <Fold id="strands" no={3} title="Strand plan" sub="Photos → draw → measure" open={fold.strands} onToggle={toggleFold}>
-          <div className="-mx-3 sm:-mx-4">
-          <div className="divide-y divide-white/10">
-            {/* The plan, right here while they draw + measure. Swipe sideways, tap for full screen. */}
-            {sides.length > 0 && (
-              <div className="p-3 sm:p-4 space-y-2">
-                <p className="text-base font-bold">🗺 The plan <span className="text-sm font-normal text-white/60">· swipe · tap to zoom</span></p>
-                <div className="flex gap-2 overflow-x-auto snap-x snap-mandatory -mx-3 px-3 sm:mx-0 sm:px-0 pb-1">
-                  {sides.map((sd, i) => (
-                    <button key={i} onClick={() => { setAt(i); setFull(true); }} className="relative shrink-0 w-[80%] sm:w-[45%] snap-start rounded-xl overflow-hidden border border-white/10 cursor-zoom-in">
-                      <PlanPhoto side={sd} />
-                      <span className="absolute top-1.5 left-1.5 rounded-md bg-black/75 px-2 py-0.5 text-sm font-bold">Section {i + 1}</span>
-                    </button>
-                  ))}
-                </div>
               </div>
             )}
             {/* Site photos: the crew draws the real strands here */}
@@ -482,7 +469,7 @@ export default function LightsCrew() {
         </Fold>
 
         {/* 4 · End checklist */}
-        <Fold id="end" no={4} title="End checklist" open={fold.end} onToggle={toggleFold}>
+        <Fold id="end" no={3} title="End checklist" open={fold.end} onToggle={toggleFold}>
           <Checklist list={END_LIST} pre="end" checked={checked} setChecked={setChecked} />
         </Fold>
 
@@ -493,7 +480,7 @@ export default function LightsCrew() {
           return (
             <section className="rounded-2xl border border-white/10 p-4 space-y-3">
               <div className="flex items-center gap-3">
-                <span className="w-9 h-9 shrink-0 rounded-full text-black text-lg font-extrabold flex items-center justify-center" style={{ background: GREEN }}>5</span>
+                <span className="w-9 h-9 shrink-0 rounded-full text-black text-lg font-extrabold flex items-center justify-center" style={{ background: GREEN }}>4</span>
                 <span className="block text-xl font-extrabold">Install</span>
               </div>
               {at ? <p className="h-16 rounded-xl flex items-center justify-center text-xl font-extrabold text-black" style={{ background: GREEN }}>✓ Installed · Jude got it</p>
