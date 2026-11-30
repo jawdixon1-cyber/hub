@@ -60,7 +60,7 @@ const GROUPS = [
 
 // Start / end of every lights job (checked on this phone).
 const START_LIST = [['aframe', 'Set up the A-frame sign'], ['materials', 'Get all the materials out', 'MATS'], ['vest', 'Put on your vest'], ['vest-stock', 'Load your vest!', [['male', '10+ males on the RIGHT 😏 (always right)'], ['fem', '10+ females on the LEFT'], ['backs', '20+ backs'], ['own', 'Each one in its OWN section'], ['bulbs', '5 extra bulbs'], ['clips', '5 extra clips'], ['snips', 'Snips on one chest side'], ['phone', 'Phone on the OTHER chest side'], ['nothing', 'Nothing else in it!']]]];
-const END_LIST = [['yard-sign', 'Place the yard sign'], ['hangers', 'Door hangers on 10 houses'], ['aframe-up', 'Pick up the A-frame']];
+const END_LIST = [['yard-sign', 'Place the yard sign'], ['hangers', 'Door hangers on 10 houses'], ['toolboxes', 'Put everything back in the toolboxes'], ['aframe-up', 'Pick up the A-frame']];
 // Plug lines with this job's amount + type, e.g. "10+ black males on the RIGHT".
 function plugLabel(label, materials, re) {
   const m = (materials || []).find((x) => re.test(x.name)); // \bmale\b never matches "female"
@@ -235,16 +235,12 @@ export default function LightsCrew() {
   };
   const markDone = (x) => { const d = Object.fromEntries(x.runs.map((r) => [r.key, true])); setDoneMap((m) => ({ ...m, ...d })); queue({ done: d }); };
 
-  // Show the last copy saved on this phone right away, then swap in the fresh one.
   useEffect(() => {
-    const ck = `crew-job:${token}`;
-    const apply = (j) => { setJob(j); setParts(j.parts || {}); setDoneMap(j.done || {}); setJoins(j.groups || []); setCrewMap(j.crewMap || { photos: [], seq: 0 }); };
-    let had = false;
-    try { const c = JSON.parse(localStorage.getItem(ck) || 'null'); if (c?.client != null) { apply(c); had = true; } } catch { /* ignore */ }
+    try { localStorage.removeItem(`crew-job:${token}`); } catch { /* ignore */ } // old instant-load copy: it overwrote fresh drawings
     fetch(`/api/app-state?key=lights-crew&token=${encodeURIComponent(token)}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 404 ? 'This team link isn’t valid anymore.' : 'Couldn’t load the job.'))))
-      .then((j) => { apply(j); try { localStorage.setItem(ck, JSON.stringify(j)); } catch { /* full */ } })
-      .catch((e) => { if (!had) setError(e.message); });
+      .then((j) => { setJob(j); setParts(j.parts || {}); setDoneMap(j.done || {}); setJoins(j.groups || []); setCrewMap(j.crewMap || { photos: [], seq: 0 }); })
+      .catch((e) => setError(e.message));
   }, [token]);
 
   const sides = job?.sides || [];
@@ -270,7 +266,10 @@ export default function LightsCrew() {
     items.forEach((m) => used.add(m.id));
     return [label, items];
   }).filter(([, items]) => items.length);
-  const done = job.materials.filter((m) => checked[m.id]).length;
+  // Gear every job needs, checked with the materials.
+  const GEAR = [['gear-ladders', '2 multi-purpose ladders'], ['gear-toolbox', 'Packed toolbox'], ['gear-trash', 'Trash can']];
+  const done = job.materials.filter((m) => checked[m.id]).length + GEAR.filter(([g]) => checked[g]).length;
+  const matTotal = job.materials.length + GEAR.length;
   const nav = sides.length > 1 && (
     <div className="flex items-center justify-center gap-3">
       <button onClick={() => go(-1)} disabled={at === 0} className="w-12 h-12 rounded-xl bg-white/10 text-2xl font-bold disabled:opacity-25 active:bg-white/20 cursor-pointer">‹</button>
@@ -317,8 +316,15 @@ export default function LightsCrew() {
         {/* 1 · Start checklist */}
         <Fold id="start" no={1} title="Start checklist" open={fold.start} onToggle={toggleFold}>
           <Checklist list={START_LIST} pre="start" checked={checked} setChecked={setChecked} materials={job.materials}
-            mats={{ done, total: job.materials.length, node: (
+            mats={{ done, total: matTotal, node: (
             <div className="ml-3 pl-4 border-l-2 border-white/15">
+              <p className="pt-2 pb-0.5 text-xs font-bold uppercase tracking-wide text-white/50">Gear</p>
+              {GEAR.map(([g, name]) => (
+                <label key={g} className={`flex items-center gap-3 py-2 cursor-pointer ${checked[g] ? 'opacity-50' : ''}`}>
+                  <input type="checkbox" checked={!!checked[g]} onChange={(e) => setChecked((c) => ({ ...c, [g]: e.target.checked }))} className="sr-only" /><Box small on={!!checked[g]} />
+                  <span className={`flex-1 text-base font-semibold leading-tight ${checked[g] ? 'line-through' : ''}`}>{name}</span>
+                </label>
+              ))}
               {groups.map(([label, items]) => (
                 <div key={label}>
                   <p className="pt-2 pb-0.5 text-xs font-bold uppercase tracking-wide text-white/50">{label}</p>
@@ -475,7 +481,7 @@ export default function LightsCrew() {
 
         {/* 5 · Install */}
         {(() => {
-          const ready = [...START_LIST.filter(([k]) => k !== 'materials').map(([k]) => `start:${k}`), ...END_LIST.map(([k]) => `end:${k}`)].every((k) => checked[k]) && done === job.materials.length;
+          const ready = [...START_LIST.filter(([k]) => k !== 'materials').map(([k]) => `start:${k}`), ...END_LIST.map(([k]) => `end:${k}`)].every((k) => checked[k]) && done === matTotal;
           const at = installedAt || job.installedAt;
           return (
             <section className="rounded-2xl border border-white/10 p-4 space-y-3">
