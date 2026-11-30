@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 
 // ── Pay Rate Overrides (actual pay, not Jobber billing rate) ──
 const PAY_RATE_OVERRIDES = {
-  'Jude': 16,
+  'Jude': 20,
 };
 function getPayRate(name, jobberRate) {
   return PAY_RATE_OVERRIDES[name] ?? jobberRate;

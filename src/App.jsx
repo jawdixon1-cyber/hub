@@ -56,6 +56,7 @@ import { AppStoreProvider, useAppStore } from './store/AppStoreContext';
 import { useLocalPref, PREF_HIDE_BUILDING, PREF_HIDE_SCHEDULE } from './hooks/useLocalPref';
 import { getCurrentAgreementVersion } from './data/employmentAgreement';
 import LoginForm from './components/LoginForm';
+import PushBell from './components/PushBell';
 
 /* ─── Lazy-loaded pages (code-split per route) ─── */
 const Home = lazy(() => import('./pages/Home'));
@@ -1087,6 +1088,7 @@ function AppShell() {
           </button>
           <span className="font-bold text-primary text-sm">Hey Jude's</span>
           <div className="flex items-center gap-2">
+          <PushBell />
           <TopbarSettingsMenu
             currentUser={currentUser}
             userEmail={user?.email}
@@ -1157,9 +1159,7 @@ function AppShell() {
               <button onClick={() => navigate('/messages')} title="Messages" className="p-1.5 rounded-lg text-muted hover:bg-surface-alt hover:text-primary cursor-pointer">
                 <MessageSquare size={16} />
               </button>
-              <button title="Notifications" className="relative p-1.5 rounded-lg text-muted hover:bg-surface-alt hover:text-primary cursor-pointer">
-                <Bell size={16} />
-              </button>
+              <PushBell />
               <button title="Help" className="p-1.5 rounded-lg text-muted hover:bg-surface-alt hover:text-primary cursor-pointer">
                 <HelpCircle size={16} />
               </button>

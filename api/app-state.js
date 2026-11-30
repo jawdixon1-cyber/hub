@@ -561,12 +561,20 @@ async function handleRangePage(req, res) {
       const now = new Date().toISOString();
       const v = q.views || {};
       await save({ ...q, views: { count: (v.count || 0) + 1, first: v.first || now, last: now } });
+      const { sendPush } = await import('../lib/push.js');
+      await sendPush({ title: `👀 ${String(q.client || 'A lead').split(' ')[0]} opened their estimate`, body: `${q.service || 'Estimate'} · $${q.low}–$${q.high}${(v.count || 0) ? ` · opened ${(v.count || 0) + 1}×` : ''}`, url: '/work-leads', tag: `view-${token}` });
       return res.json({ ok: true });
     }
     const a = String(req.body?.answer || '');
     if (!['yes', 'high', 'no'].includes(a)) return res.status(400).json({ error: 'Pick an answer' });
     const { error } = await save({ ...q, answer: { a, at: new Date().toISOString(), by: 'client' } });
     if (error) return res.status(500).json({ error: 'Could not save. Try again.' });
+    {
+      const { sendPush } = await import('../lib/push.js');
+      const nm = String(q.client || 'A lead').split(' ')[0];
+      const what = { yes: `✅ ${nm} said YES to $${q.low}–$${q.high}`, high: `💸 ${nm} said it's more than expected`, no: `✋ ${nm} said not right now` }[a];
+      await sendPush({ title: what, body: `${q.service || 'Estimate'}${q.street ? ` · ${String(q.street).split(',')[0]}` : ''}`, url: '/work-leads', tag: `ans-${token}` });
+    }
     return res.json({ ok: true });
   }
   const money = (n) => `$${Math.round(Number(n) || 0).toLocaleString('en-US')}`;
@@ -1756,6 +1764,17 @@ export default async function handler(req, res) {
       return handleLightsEstimate(req, res);
     }
     // Qualification price range (no login): /range/:token.
+    // Hub push notifications: GET ?key=push-key → public key; POST ?key=push-sub { subscription | test } (owner only).
+    if (req.query.key === 'push-key') return res.json({ publicKey: process.env.VAPID_PUBLIC_KEY || '' });
+    if (req.query.key === 'push-sub' && req.method === 'POST') {
+      const tok = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      const { data: who } = tok ? await getSupabaseAdmin().auth.getUser(tok) : { data: null };
+      if (who?.user?.user_metadata?.role !== 'owner') return res.status(401).json({ error: 'Owner only' });
+      const { saveSub, sendPush } = await import('../lib/push.js');
+      if (req.body?.subscription) await saveSub(req.body.subscription, req.headers['user-agent']);
+      if (req.body?.test) return res.json(await sendPush({ title: "Hey Jude's", body: 'Notifications are on ✅', url: '/' }));
+      return res.json({ ok: true });
+    }
     if (req.query.key === 'range-page') {
       return handleRangePage(req, res);
     }

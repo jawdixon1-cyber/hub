@@ -56,10 +56,11 @@ const cell = 'w-full rounded-md border border-slate-300 bg-transparent text-slat
 // Paid by owner's draw, not through ADP: their hours still count as labor (so the
 // bonus math stays honest), but they're kept out of the ADP cards and totals.
 const PAID_BY_DRAW = new Set(['jawdixon1@gmail.com']);
+const OWNER_RATE_FOR_PCT = 20; // $/hr used for Jude's time in job labor % only (same as the Jobber pay override); his real pay stays draws
 const ADP_PAYROLL_URL = 'https://runpayrollmain.adp.com/@836d254c-789b-41b8-8052-d48a639e95d8/v2/';
 const REVIEW_PAY = { leader: 10, helper: 5 };
 const reviewReason = (role, client) => `5-star review (${role})${client?.trim() ? ` — ${client.trim()}` : ''}`;
-const EMPTY_DAY = { revenue: '', cogs: '', hours: '', jobs: [], np: {}, npNotes: {}, lights: {} };
+const EMPTY_DAY = { revenue: '', cogs: '', hours: '', jobs: [], np: {}, npNotes: {}, lights: {}, lightsInstall: '' };
 const RANGES = [['4', '4 wks'], ['13', '13 wks'], ['52', '52 wks'], ['all', 'All']];
 const th = 'px-3 py-2 text-right';
 const GOAL_KEY = 'payroll-revhr-goal';
@@ -108,7 +109,7 @@ function arrowNav(e) {
 /* ─── draft ⇄ db ─── */
 function draftFromRow(row, week, people) {
   return {
-    days: Object.fromEntries(weekDays(week).map((d) => { const e = row?.days?.[d]; return [d, { ...(e?.locked ? { locked: true } : {}), npNotes: { ...(e?.np_notes || {}) }, revenue: e?.revenue ? String(e.revenue) : '', cogs: e?.cogs ? String(e.cogs) : '', hours: e?.prod_minutes ? minutesToHMM(e.prod_minutes) : '', np: Object.fromEntries(Object.entries(e?.np_minutes || {}).map(([pid, m]) => [pid, minutesToHMM(m)])), lights: Object.fromEntries(Object.entries(e?.lights_minutes || {}).map(([pid, m]) => [pid, minutesToHMM(m)])), jobs: (e?.jobs || []).map((j) => ({ name: j.name || '', revenue: j.fixed && visitOverride(j.name) ? String(overrideValue(visitOverride(j.name), j.fixed)) : j.revenue ? String(j.revenue) : '', cogs: j.cogs ? String(j.cogs) : '', ...(j.jobberId ? { jobberId: j.jobberId } : {}), ...(j.split ? { split: j.split } : {}), ...(j.fixed ? { fixed: j.fixed } : {}) })) }]; })),
+    days: Object.fromEntries(weekDays(week).map((d) => { const e = row?.days?.[d]; return [d, { ...(e?.locked ? { locked: true } : {}), npNotes: { ...(e?.np_notes || {}) }, revenue: e?.revenue ? String(e.revenue) : '', cogs: e?.cogs ? String(e.cogs) : '', hours: e?.prod_minutes ? minutesToHMM(e.prod_minutes) : '', np: Object.fromEntries(Object.entries(e?.np_minutes || {}).map(([pid, m]) => [pid, minutesToHMM(m)])), lights: Object.fromEntries(Object.entries(e?.lights_minutes || {}).map(([pid, m]) => [pid, minutesToHMM(m)])), lightsInstall: e?.lights_install_override != null ? String(e.lights_install_override) : '', jobs: (e?.jobs || []).map((j) => ({ name: j.name || '', revenue: j.fixed && visitOverride(j.name) ? String(overrideValue(visitOverride(j.name), j.fixed)) : j.revenue ? String(j.revenue) : '', cogs: j.cogs ? String(j.cogs) : '', ...(j.jobberId ? { jobberId: j.jobberId } : {}), ...(j.split ? { split: j.split } : {}), ...(j.fixed ? { fixed: j.fixed } : {}) })) }]; })),
     lightsLead: Object.entries(row?.people || {}).find(([, e]) => e?.lights_lead)?.[0] || '',
     hours: Object.fromEntries(people.map((p) => { const e = row?.people?.[p.id]; const total = e?.total_minutes ?? ((e?.prod_minutes || 0) + (e?.np_minutes || 0)); return [p.id, { total: total ? minutesToHMM(total) : '', np: e?.np_minutes ? minutesToHMM(e.np_minutes) : '' }]; })),
     extras: Object.entries(row?.people || {}).flatMap(([pid, e]) => (e.extras || []).filter((x) => !x.review).map((x) => ({ pid, reason: x.reason || '', amount: x.amount ? String(x.amount) : '' }))),
@@ -185,7 +186,8 @@ function rowFromDraft(draft, people, week, crew, orgId, jobMinutes = {}) {
     // revenue/COGS are already their sums (see setDayJobs).
     const jobs = (e.jobs || []).filter((j) => j.name?.trim() || num(j.revenue) || num(j.cogs)).map((j) => ({ name: j.name.trim(), revenue: num(j.revenue), cogs: num(j.cogs), ...(j.jobberId ? { jobberId: j.jobberId } : {}), ...(j.split ? { split: j.split } : {}), ...(j.fixed ? { fixed: j.fixed } : {}) }));
     const npNotes = Object.fromEntries(Object.entries(e.npNotes || {}).map(([pid, v]) => [pid, (v || '').trim()]).filter(([, v]) => v));
-    if (e.locked || r || c || m || jobs.length || Object.keys(np).length || Object.keys(lights).length || Object.keys(npNotes).length) days[d] = { ...(e.locked ? { locked: true } : {}), revenue: r, cogs: c, prod_minutes: m, ...(Object.keys(npNotes).length ? { np_notes: npNotes } : {}), ...(jobs.length ? { jobs } : {}), ...(Object.keys(np).length ? { np_minutes: np } : {}), ...(Object.keys(lights).length ? { lights_minutes: lights } : {}) }; // per-day crew hours (all clocked time) are for the day breakdown only
+    const lio = String(e.lightsInstall ?? '').trim() === '' ? null : Math.max(0, Number(String(e.lightsInstall).replace(/[$,]/g, '')) || 0);
+    if (e.locked || r || c || m || jobs.length || lio != null || Object.keys(np).length || Object.keys(lights).length || Object.keys(npNotes).length) days[d] = { ...(e.locked ? { locked: true } : {}), ...(lio != null ? { lights_install_override: lio } : {}), revenue: r, cogs: c, prod_minutes: m, ...(Object.keys(npNotes).length ? { np_notes: npNotes } : {}), ...(jobs.length ? { jobs } : {}), ...(Object.keys(np).length ? { np_minutes: np } : {}), ...(Object.keys(lights).length ? { lights_minutes: lights } : {}) }; // per-day crew hours (all clocked time) are for the day breakdown only
   }
   const ppl = {};
   for (const p of people) {
@@ -280,7 +282,7 @@ export default function WeeklyLog() {
   const activePeople = people;
   // Labor % for one job line: wages for the time clocked on that job, plus its share of the day's
   // general time (drive, load, gas) split by job hours, ÷ the line's revenue. Owner (paid by draw) = $0.
-  const payOf = (n) => { const k = (x) => (x || '').trim().toLowerCase(); const p = people.find((x) => k(x.name) === k(n)) || people.find((x) => k(x.name).split(' ')[0] === k(n).split(' ')[0]); return p && !PAID_BY_DRAW.has(p.id) ? Number(p.hourly_rate) || 0 : 0; };
+  const payOf = (n) => { const k = (x) => (x || '').trim().toLowerCase(); const p = weekPeople.find((x) => k(x.name) === k(n)) || weekPeople.find((x) => k(x.name).split(' ')[0] === k(n).split(' ')[0]); return !p ? 0 : PAID_BY_DRAW.has(p.id) ? OWNER_RATE_FOR_PCT : Number(p.hourly_rate) || 0; }; // Jude is paid by draws, but his hours still count in job labor % (display only)
   // The day's general clock time (drive, load, gas) as rows: two guys on the same stretch share one row.
   // Two crews on one day (lawn + lights): each person belongs to the lawn crew if they clocked on any
   // lawn job that day, else the lights crew. Their general time (drive, load) goes with their crew.
@@ -312,8 +314,10 @@ export default function WeeklyLog() {
     const part = (crew) => {
       const timed = [], untimed = [];
       jobs.forEach((j, i) => { if (crew && crewOfJob(d, j) !== crew) return; const at = j.jobberId && visitLabor[j.jobberId]?.firstAt; (at ? timed : untimed).push({ j, i, t: at ? new Date(at).getTime() : 0 }); });
-      genBlocks(d, crew).forEach((g, k) => timed.push({ gen: g, key: `g${crew || ''}${k}`, t: g.start }));
-      return [...timed.sort((a, b) => a.t - b.t), ...untimed];
+      // Drive/general time: one total line under the crew's jobs (not a row between every job).
+      const gens = genBlocks(d, crew);
+      const sum = gens.length ? [{ gen: { mins: gens.reduce((t, g) => t + g.mins, 0), cost: gens.reduce((t, g) => t + g.cost, 0), count: gens.length, people: new Set(gens.flatMap((g) => [...g.people])) }, key: `g${crew || ''}sum` }] : [];
+      return [...timed.sort((a, b) => a.t - b.t), ...untimed, ...sum];
     };
     if (!splitDay(d)) return part(null);
     return ['lawn', 'lights'].flatMap((c) => [{ head: c, key: `h${c}` }, ...part(c)]);
@@ -325,7 +329,7 @@ export default function WeeklyLog() {
     const rev = mine.reduce((t, j) => t + num(j.revenue), 0), cogs = mine.reduce((t, j) => t + num(j.cogs), 0);
     const mins = ls.reduce((t, [, L]) => t + L.jobMins, 0) + Math.round(genBlocks(d, crew).reduce((t, g) => t + g.mins, 0));
     const priced = ls.filter(([, L]) => L.pct != null);
-    const cost = priced.reduce((t, [, L]) => t + L.cost, 0), base = priced.reduce((t, [j]) => t + num(j.revenue) - num(j.cogs), 0);
+    const cost = priced.reduce((t, [, L]) => t + L.cost, 0), base = priced.reduce((t, [j]) => t + num(j.revenue), 0);
     const of = crewOfName(d); const who = new Set();
     mine.forEach((j) => { const v = j.jobberId && visitLabor[j.jobberId]; if (v) Object.keys(v.byPerson).forEach((n) => { if (of(n) === crew) who.add(n.split(' ')[0]); }); });
     return { rev, cogs, mins, pct: base > 0 ? Math.round((cost / base) * 100) : null, who: [...who] };
@@ -348,11 +352,13 @@ export default function WeeklyLog() {
     const share = gen * part;
     const cost = own + share;
     const genMins = Math.round(Object.values(dl.general).reduce((t, h) => t + h, 0) * part * 60);
-    return { mins: Math.round(v.hours * 60) + genMins, jobMins: Math.round(v.hours * 60), genMins, cost, pct: rev ? (cost / (rev - num(j.cogs) || rev)) * 100 : null };
+    return { mins: Math.round(v.hours * 60) + genMins, jobMins: Math.round(v.hours * 60), genMins, cost, pct: rev ? (cost / rev) * 100 : null }; // labor % of the full job price (materials included), like the HSU pay plan
   };
   const targetPct = Number(db?.settings?.target_pct ?? 30);
   const crews = useMemo(() => [...new Set([DEFAULT_CREW, ...(db?.rows || []).map((r) => r.crew), ...(db?.jobs || []).map((j) => j.crew), ...extraCrews])], [db, extraCrews]);
   const current = useMemo(() => (db?.rows || []).find((r) => r.week_ending === week && r.crew === crew) || null, [db, week, crew]);
+  // A week that's already saved keeps the pay rates it was saved with (raises only apply to new weeks).
+  const weekPeople = useMemo(() => people.map((p) => { const r = current?.people?.[p.id]?.rate; return r != null ? { ...p, hourly_rate: Number(r) || 0 } : p; }), [people, current]);
   const closed = !!current?.closed_at; // a closed week is read-only until reopened
   // Processing fee % (counted in COGS). Open weeks use the current setting; a closed week keeps the
   // rate it was saved with, so changing the setting never rewrites payroll that's already done.
@@ -393,11 +399,11 @@ export default function WeeklyLog() {
     if (!db || !draft) return null;
     try {
       const jobs = jobDrafts.map((d) => jobFromDraft(d, week, people));
-      const row = rowFromDraft(draft, people, week, crew, orgId, jobMinutesFrom(jobs, week));
+      const row = rowFromDraft(draft, weekPeople, week, crew, orgId, jobMinutesFrom(jobs, week));
       const weeks = { ...weeksByEnding, [week]: row };
       return { ok: true, calc: computeWeek({ weekEnding: week, row, weeks, people, jobs, targetPct, feePct }) };
     } catch (e) { return { ok: false, error: e.message }; }
-  }, [db, draft, jobDrafts, people, week, crew, orgId, weeksByEnding, targetPct, feePct]);
+  }, [db, draft, jobDrafts, people, weekPeople, week, crew, orgId, weeksByEnding, targetPct, feePct]);
 
   /* ─── writes ─── */
   const save = useCallback(async () => {
@@ -405,7 +411,7 @@ export default function WeeklyLog() {
     setBusy(true); setMsg(null); dirty.current = false;
     try {
       const jobs = jobDrafts.map((d) => jobFromDraft(d, week, people));
-      const row = rowFromDraft(draft, people, week, crew, orgId, jobMinutesFrom(jobs, week));
+      const row = rowFromDraft(draft, weekPeople, week, crew, orgId, jobMinutesFrom(jobs, week));
       const calc = computeWeek({ weekEnding: week, row, weeks: { ...weeksByEnding, [week]: row }, people, jobs, targetPct, feePct });
       const t = calc.totals;
       await supabase.from(T.log).upsert({ ...row, ...(hasFeeCol ? { fee_pct: feePct } : {}), revenue: calc.revenue, cogs: calc.cogs, payroll: t.wages, non_production_minutes: t.np_minutes, total_minutes: t.total_minutes, updated_at: new Date().toISOString() }, { onConflict: 'org_id,week_ending,crew' }).then(ok);
@@ -421,7 +427,7 @@ export default function WeeklyLog() {
       setMsg({ ok: true, text: `Saved ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` });
     } catch (e) { dirty.current = true; setMsg({ ok: false, text: e.message }); }
     finally { setBusy(false); }
-  }, [draft, jobDrafts, busy, closed, week, crew, orgId, people, weeksByEnding, targetPct, feePct, hasFeeCol, load]);
+  }, [draft, jobDrafts, busy, closed, week, crew, orgId, people, weekPeople, weeksByEnding, targetPct, feePct, hasFeeCol, load]);
 
   // Autosave: 1.5s after the last edit, if everything parses.
   useEffect(() => {
@@ -759,7 +765,7 @@ export default function WeeklyLog() {
                             return (
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-slate-200 dark:border-white/10 px-3 py-2 text-xs text-slate-700 dark:text-neutral-200">
                                 <span className="font-bold text-[#B3121F]">🎄 Lights</span>
-                                <span>{fmt(L.install)} installed ·</span>
+                                <span className="inline-flex items-center gap-1">Installed $<input value={draft.days[d]?.lightsInstall ?? ''} onChange={setDay(d, 'lightsInstall')} placeholder={String(Math.round(L.autoInstall ?? L.install))} inputMode="decimal" title="What actually got installed this day. Leave blank to use the lights install jobs' revenue. Use it when a job was only finished today (or started and not done)." className="w-20 rounded border border-slate-300 dark:border-white/15 bg-transparent px-1 py-0.5 text-right tabular-nums" />{String(draft.days[d]?.lightsInstall ?? '').trim() !== '' && <span className="text-slate-500 dark:text-neutral-400">(jobs said {fmt(L.autoInstall)})</span>} ·</span>
                                 <span>{L.pool > 0 ? <>crew bonus <b>{fmt(L.pool)}</b> ({(L.pct * 100).toFixed(0)}%)</> : 'no crew bonus (under $2,000)'}</span>
                                 {L.lead > 0 && <span>· {leadName} <b>+{fmt(L.lead)}</b></span>}
                                 {L.warnings.map((w) => <span key={w} className="rounded bg-amber-100 dark:bg-amber-500/20 px-1.5 py-0.5 font-semibold text-amber-900 dark:text-amber-300">{w}</span>)}
@@ -772,7 +778,7 @@ export default function WeeklyLog() {
                         <div className="min-w-[760px] divide-y divide-slate-100 dark:divide-white/5">
                           <div className={`${jobs.length ? 'grid' : 'hidden'} grid-cols-[minmax(0,1fr)_7rem_6rem_4rem_4.5rem_minmax(0,15rem)_2rem] items-center bg-slate-50 dark:bg-white/[0.03] text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-neutral-400`}>
                             <div className="px-3 py-2">Job</div><div className="px-2 py-2 text-right">Revenue</div><div className="px-2 py-2 text-right">Mats</div>
-                            <div className="px-2 py-2 text-right" title="Man-hours: time clocked on the job in Jobber + its share of the day's general time (split by job time)">Time</div><div className="px-2 py-2 text-right" title="Wages for the job + its share of drive/general time ÷ revenue. Goal 30% or less.">Labor</div>
+                            <div className="px-2 py-2 text-right" title="Man-hours: time clocked on the job in Jobber + its share of the day's general time (split by job time)">Time</div><div className="px-2 py-2 text-right" title="Wages for the job + its share of drive/general time ÷ the full job price (materials included).">Labor</div>
                             <div className="px-2 py-2">Notes</div><div />
                           </div>
                           {dayRows(d, jobs).map((row) => { if (row.head) { const T = crewTotal(d, jobs, row.head); const lt = row.head === 'lights'; return (
@@ -781,12 +787,12 @@ export default function WeeklyLog() {
                             <div className="px-3 py-2 text-right">{fmt(T.rev)}</div>
                             <div className="px-3 py-2 text-right">{T.cogs ? fmt(T.cogs) : <span className="text-slate-300 dark:text-neutral-600">—</span>}</div>
                             <div className="px-2 py-2 text-right" title="Man-hours: this crew's job time + its own general (drive/load) time">{minutesToHMM(T.mins)}</div>
-                            <div className="px-2 py-2 text-right" title="This crew's wages (jobs + its own drive time) ÷ (revenue − mats)">{T.pct == null ? '—' : <span className={T.pct <= (lt ? Math.round(LIGHTS_INSTALL_TARGET * 100) : laborGoal) ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400'}>{T.pct}%</span>}</div>
+                            <div className="px-2 py-2 text-right" title="This crew's wages (jobs + its own drive time) ÷ revenue (materials included)">{T.pct == null ? '—' : <span className={T.pct <= (lt ? Math.round(LIGHTS_INSTALL_TARGET * 100) : laborGoal) ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400'}>{T.pct}%</span>}</div>
                             <div className="px-2 py-2 text-xs font-semibold text-slate-500 dark:text-neutral-400">{T.mins > 0 && T.rev > 0 ? `${fmt0(T.rev / (T.mins / 60))}/man-hr` : ''}</div><div />
                           </div>); }
                             if (row.gen) { const g = row.gen; return (
                           <div key={row.key} className="grid grid-cols-[minmax(0,1fr)_7rem_6rem_4rem_4.5rem_minmax(0,15rem)_2rem] items-center bg-slate-50/60 dark:bg-white/[0.02] text-slate-500 dark:text-neutral-400" title="General clock time in Jobber (not on a job): drive, load, gas. Its wages are split into the jobs' labor % by job time.">
-                            <div className="flex items-center gap-2 px-1 py-1.5 text-xs italic"><span className="inline-block w-11 shrink-0 text-right font-bold tabular-nums not-italic text-slate-800 dark:text-neutral-100">{minutesToHMM(Math.round(g.mins))}</span><span>🚚 General · {clock(g.start)}–{clock(g.end)} · {[...g.people].join(', ')}</span></div>
+                            <div className="flex items-center gap-2 px-1 py-1.5 text-xs italic"><span className="inline-block w-11 shrink-0 text-right font-bold tabular-nums not-italic text-slate-800 dark:text-neutral-100">{minutesToHMM(Math.round(g.mins))}</span><span>🚚 Drive &amp; general · {g.count} stretch{g.count === 1 ? '' : 'es'} between jobs · {[...g.people].join(', ')}</span></div>
                             <div /><div />
                             <div className="px-2 text-right text-xs tabular-nums">{minutesToHMM(Math.round(g.mins))}</div>
                             <div className="px-2 text-right text-xs tabular-nums">{fmt0(g.cost)}</div>
@@ -811,7 +817,7 @@ export default function WeeklyLog() {
                           </div>
                             ); })}
                           {jobs.length > 0 && (() => { const ls = jobs.map((j) => jobLabor(d, j)).filter(Boolean); const tMin = ls.reduce((t, x) => t + x.jobMins, 0) + Math.round(genBlocks(d).reduce((t, g) => t + g.mins, 0)); const tCost = ls.filter((x) => x.pct != null).reduce((t, x) => t + x.cost, 0);
-                            const base = jobs.reduce((t, j) => (jobLabor(d, j)?.pct != null ? t + (num(j.revenue) - num(j.cogs)) : t), 0); const p = base > 0 ? Math.round((tCost / base) * 100) : null;
+                            const base = jobs.reduce((t, j) => (jobLabor(d, j)?.pct != null ? t + num(j.revenue) : t), 0); const p = base > 0 ? Math.round((tCost / base) * 100) : null;
                             return (
                           <div className="grid grid-cols-[minmax(0,1fr)_7rem_6rem_4rem_4.5rem_minmax(0,15rem)_2rem] items-center border-t-2 border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-white/[0.03] text-sm font-bold tabular-nums">
                             <div className="px-3 py-2">Total</div>
@@ -1216,7 +1222,7 @@ export default function WeeklyLog() {
                   const box = (op, label, value, sub, cls = '', pctOfIn = null) => (
                     <div className="flex items-stretch gap-2">
                       {op && <div className="flex items-center text-xl font-black text-slate-300 dark:text-neutral-600">{op}</div>}
-                      <div className="flex-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#141414] p-3">
+                      <div className="min-w-0 flex-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#141414] p-3">
                         <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-neutral-400">{label}</div>
                         <div className={`mt-1 text-2xl font-black tabular-nums ${cls}`}>{value}{pctOfIn && <span className="ml-2 text-base font-bold text-slate-400 dark:text-neutral-500">{pctOfIn}</span>}</div>
                         <div className="mt-0.5 text-xs text-slate-500 dark:text-neutral-400">{sub}</div>
@@ -1281,8 +1287,51 @@ export default function WeeklyLog() {
               );
             })()}
                       <div className="grid gap-2 md:grid-cols-3 xl:grid-cols-4">
-                        {box('', 'Money in', fmt(t.revenue), 'finished work, lawn + lights')}
-                        {box('−', 'Materials & fees', fmt(t.cogs), 'Mats + card fees', '', share(t.cogs))}
+                        {box('', 'Money in', fmt(t.revenue), t.lights_revenue ? (
+                          <span className="mt-1 block space-y-0.5 text-sm">
+                            {[['lawn', '🌱 Lawn', 'text-[#4d7c0f]', t.lawn_revenue], ['lights', '🎄 Lights', 'text-[#B3121F]', t.lights_revenue]].map(([k, label, color, total]) => {
+                              // Every finished job this week with revenue, by day, so the total can be checked line by line.
+                              const list = Object.entries(draft.days || {}).sort(([a], [b]) => a.localeCompare(b)).flatMap(([d, day]) => (day.jobs || [])
+                                .filter((j) => num(j.revenue) && (k === 'lights' ? isLightsJob(j.name) : !isLightsJob(j.name)))
+                                .map((j) => ({ d, name: j.name, rev: num(j.revenue) })));
+                              return (
+                                <details key={k} className="group">
+                                  <summary className="flex cursor-pointer list-none items-baseline justify-between gap-2"><span className={`min-w-0 truncate font-semibold ${color}`}>{label} <span className="text-[11px] font-normal text-slate-400">{list.length} job{list.length === 1 ? '' : 's'} ▾</span></span><b className="shrink-0 tabular-nums text-slate-800 dark:text-neutral-100">{fmt(total)}</b></summary>
+                                  <span className="mt-1 mb-1.5 block border-l-2 border-slate-200 dark:border-white/10 pl-2 text-xs">
+                                    {list.map((x, i) => (
+                                      <span key={i} className="flex justify-between gap-2 py-0.5"><span className="min-w-0 flex-1 truncate text-slate-600 dark:text-neutral-300" title={x.name}><span className="text-slate-400">{new Date(`${x.d}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short' })}</span> {x.name}</span><span className="shrink-0 tabular-nums text-slate-700 dark:text-neutral-200">{fmt0(x.rev)}</span></span>
+                                    ))}
+                                    <span className="flex justify-between gap-2 border-t border-slate-200 dark:border-white/10 pt-0.5 font-bold"><span>Total</span><span className="shrink-0 tabular-nums">{fmt(list.reduce((t2, x) => t2 + x.rev, 0))}</span></span>
+                                  </span>
+                                </details>
+                              );
+                            })}
+                          </span>
+                        ) : 'finished work, lawn + lights')}
+                        {box('−', 'Materials & fees', fmt(t.cogs), (() => {
+                          // Mats per job (lawn / lights), and whatever's left is card fees + any day-level mats.
+                          const jobsOf = (k) => Object.entries(draft.days || {}).sort(([a], [b]) => a.localeCompare(b)).flatMap(([d, day]) => (day.jobs || [])
+                            .filter((j) => num(j.cogs) && (k === 'lights' ? isLightsJob(j.name) : !isLightsJob(j.name)))
+                            .map((j) => ({ d, name: j.name, amt: num(j.cogs) })));
+                          const groups = [['🌱 Lawn mats', 'text-[#4d7c0f]', jobsOf('lawn')], ['🎄 Lights mats', 'text-[#B3121F]', jobsOf('lights')]];
+                          const jobsTotal = groups.reduce((t2, [, , l]) => t2 + l.reduce((u, x) => u + x.amt, 0), 0);
+                          const rest = Math.round((num(t.cogs) - jobsTotal) * 100) / 100;
+                          return (
+                            <span className="mt-1 block space-y-0.5 text-sm">
+                              {groups.filter(([, , l]) => l.length).map(([label, color, list]) => (
+                                <details key={label}>
+                                  <summary className="flex cursor-pointer list-none items-baseline justify-between gap-2"><span className={`min-w-0 truncate font-semibold ${color}`}>{label} <span className="text-[11px] font-normal text-slate-400">{list.length} job{list.length === 1 ? '' : 's'} ▾</span></span><b className="shrink-0 tabular-nums text-slate-800 dark:text-neutral-100">{fmt(list.reduce((u, x) => u + x.amt, 0))}</b></summary>
+                                  <span className="mt-1 mb-1.5 block border-l-2 border-slate-200 dark:border-white/10 pl-2 text-xs">
+                                    {list.map((x, i) => (
+                                      <span key={i} className="flex justify-between gap-2 py-0.5"><span className="min-w-0 flex-1 truncate text-slate-600 dark:text-neutral-300" title={x.name}><span className="text-slate-400">{new Date(`${x.d}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short' })}</span> {x.name}</span><span className="shrink-0 tabular-nums text-slate-700 dark:text-neutral-200">{fmt(x.amt)}</span></span>
+                                    ))}
+                                  </span>
+                                </details>
+                              ))}
+                              {rest > 0.5 && <span className="flex justify-between gap-2"><span className="font-semibold text-slate-500 dark:text-neutral-400">💳 Card fees &amp; other</span><b className="shrink-0 tabular-nums text-slate-800 dark:text-neutral-100">{fmt(rest)}</b></span>}
+                            </span>
+                          );
+                        })(), '', share(t.cogs))}
                         {box('−', 'Production wages', fmt(prodWagesAll), `${minutesToHMM(t.total_minutes - t.np_minutes)} hrs: lawn${t.lights_minutes ? ' + lights' : ''} + drive time${otExtra > 0 ? ` · incl. ${fmt0(otExtra)} OT extra` : ''}`, '', share(prodWagesAll))}
                         {box('−', 'Non-prod wages', fmt(npWages), t.np_minutes ? `${minutesToHMM(t.np_minutes)} hrs: shop, errands` : 'no non-prod hours', npWages ? 'text-amber-700 dark:text-amber-300' : '', share(npWages))}
                         {box('−', 'Bonuses', fmt(t.bonus), [t.week_bonus && `lawn ${fmt0(t.week_bonus)}`, (t.lights_bonus + t.lead_bonus) > 0 && `lights ${fmt0(t.lights_bonus + t.lead_bonus)}`, t.job_bonus && `jobs ${fmt0(t.job_bonus)}`, t.extra_bonus && `extras ${fmt0(t.extra_bonus)}`].filter(Boolean).join(' · ') || 'none this week', '', share(t.bonus))}

@@ -112,6 +112,7 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         cleanupOutdatedCaches: true,
+        importScripts: ['push-sw.js'], // Hub push notifications
       },
       manifest: {
         name: "Hey Jude's Lawn Care Management App",

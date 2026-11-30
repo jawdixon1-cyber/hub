@@ -43,10 +43,12 @@ export function computeLights(days, leadId) {
   for (const [d, day] of Object.entries(days || {}).sort(([a], [b]) => a.localeCompare(b))) {
     const jobs = (day.jobs || []).filter((j) => isLightsJob(j.name));
     const mins = Object.fromEntries(Object.entries(day.lights_minutes || {}).map(([pid, m]) => [pid, Number(m) || 0]).filter(([, m]) => m > 0));
-    if (!jobs.length && !Object.keys(mins).length) continue;
+    if (!jobs.length && !Object.keys(mins).length && day.lights_install_override == null) continue;
     const revenue = r2(jobs.reduce((s, j) => s + (Number(j.revenue) || 0), 0));
     const cogs = r2(jobs.reduce((s, j) => s + (Number(j.cogs) || 0), 0));
-    const install = r2(jobs.filter((j) => isLightsInstall(j.name)).reduce((s, j) => s + (Number(j.revenue) || 0), 0));
+    const autoInstall = r2(jobs.filter((j) => isLightsInstall(j.name)).reduce((s, j) => s + (Number(j.revenue) || 0), 0));
+    // Jude can type what was actually installed that day (e.g. a job only finished today that was mostly done last week).
+    const install = day.lights_install_override != null && day.lights_install_override !== '' ? r2(Number(day.lights_install_override) || 0) : autoInstall;
     const minutes = Object.values(mins).reduce((s, m) => s + m, 0);
     const pct = lightsTier(install);
     const pool = r2(install * pct);
@@ -57,7 +59,7 @@ export function computeLights(days, leadId) {
     if (install > 0 && !minutes) warnings.push('Enter who worked lights this day: the bonus is split by lights hours.');
     if (install > 0 && minutes && !leadWorked) warnings.push(leadId ? 'The lead has no lights hours this day, so no lead bonus.' : 'No lead picked, so no lead bonus.');
     // A day with any install value is an install day; lights hours with no install (takedown, service) are removal.
-    out.push({ date: d, kind: install > 0 ? 'install' : 'removal', jobs: jobs.map((j) => j.name), revenue, cogs, install, minutes, byPerson: mins, pct, pool, shares, leadId: leadWorked ? leadId : null, lead, warnings });
+    out.push({ date: d, kind: install > 0 || autoInstall > 0 ? 'install' : 'removal', jobs: jobs.map((j) => j.name), revenue, cogs, install, autoInstall, minutes, byPerson: mins, pct, pool, shares, leadId: leadWorked ? leadId : null, lead, warnings });
   }
   return out;
 }
