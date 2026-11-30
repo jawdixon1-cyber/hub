@@ -233,7 +233,15 @@ export default async function handler(req, res) {
     // …and keep Hub's Clients page in step with Jobber (new or edited client → Hub in seconds).
     const hub = topic === 'REQUEST_CREATE' ? Promise.resolve()
       : syncOneJobberClient(getSupabaseAdmin(), itemId).then((r) => logHit({ topic, itemId, hubClients: r })).catch((err) => logHit({ topic, itemId, hubClientsError: err.message }));
-    waitUntil(Promise.all([work, hub]));
+    // New request → ping Jude's phone right away (Hub push notification).
+    const ping = topic !== 'REQUEST_CREATE' ? Promise.resolve() : (async () => {
+      const { jobberQuery } = await import('../../lib/jobberClient.js');
+      const { sendPush } = await import('../../lib/push.js');
+      const d = await jobberQuery(`query($id: EncodedId!) { request(id: $id) { title client { name } property { address { street } } } }`, { id: itemId }).catch(() => null);
+      const r = d?.request;
+      await sendPush({ title: `🆕 New lead: ${r?.client?.name || 'someone'}`, body: [r?.title, r?.property?.address?.street].filter(Boolean).join(' · ') || 'New request in Jobber', url: '/work-leads', tag: `req-${itemId}` });
+    })().catch((err) => logHit({ topic, itemId, pushError: err.message }));
+    waitUntil(Promise.all([work, hub, ping]));
     return res.status(200).json({ ok: true, topic, queued: true });
   }
 
