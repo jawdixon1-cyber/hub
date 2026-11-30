@@ -12,6 +12,7 @@ import LightsPairs from '../components/LightsPairs';
 import { DESIGNS } from '../lib/lightsDesigns';
 import { kindOf } from '../lib/lightsMaterials';
 import JobberClientPicker from '../components/JobberClientPicker';
+import LightsMoney from '../components/LightsMoney';
 import LightsEstimate from './LightsEstimate';
 import LightsBusiness, { QuoteMaterialsCard } from '../components/LightsBusiness';
 import { openCrewView, ensureCrewToken, getExtrasMeta, DRAFT_ID, putQuote, getQuote, deleteQuote, listQuotes, cachedQuotes, listCovers, getLocalQuote, setLightsOrg, cloudHas, warmQuotes, cloudSavedAt, patchQuoteMeta } from '../lib/lightsStore';
@@ -546,7 +547,7 @@ export default function LightsQuoter() {
           <Lightbulb size={24} className="text-brand" /> Lights
         </h1>
         <div className="flex gap-1 bg-surface-alt rounded-lg p-1 max-w-full overflow-x-auto">
-          {[['estimate', 'Rough Estimate'], ['quotes', 'Pipeline'], ['quote', 'Quotes'], ['jobs', 'Jobs'], ['supplies', 'Material'], ['sales', 'Sales']].map(([id, label]) => (
+          {[['estimate', 'Rough Estimate'], ['quotes', 'Pipeline'], ['quote', 'Quotes'], ['jobs', 'Jobs'], ['money', '💰 Money'], ['supplies', 'Material'], ['sales', 'Sales']].map(([id, label]) => (
             <button
               key={id}
               onClick={() => { setView(id); if (id === 'quote') setEditing(false); }}
@@ -578,7 +579,8 @@ export default function LightsQuoter() {
       </div>
 
       {view === 'estimate' && <LightsEstimate />}
-      {view !== 'quote' && view !== 'estimate' && (
+      {view === 'money' && <LightsMoney />}
+      {view !== 'quote' && view !== 'estimate' && view !== 'money' && (
         <>
           <LightsBusiness view={view} onNew={view === 'quotes' ? () => { reset(); setView('quote'); setEditing(true); } : null} onOpen={(id, step, name) => { setView('quote'); setEditing(true); openQuote(id, name).then(() => { if (step) setWstep(step); }); }} />
         </>

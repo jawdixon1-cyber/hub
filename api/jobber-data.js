@@ -863,6 +863,52 @@ async function handleLightsQuotes(req, res) {
   }
 }
 
+// Lights money: every lights job this season with install status + what's been paid/owed.
+// Jobber only flags a job once ALL visits are done (takedown is in January), so this checks the install visit itself.
+let lightsMoneyCache = null; // { data, time }
+async function handleLightsMoney(req, res) {
+  if (lightsMoneyCache && Date.now() - lightsMoneyCache.time < 2 * 60 * 1000 && !req.query.fresh) return res.json({ jobs: lightsMoneyCache.data, cached: true });
+  try {
+    const all = []; let after = null;
+    for (let page = 0; page < 4; page += 1) {
+      const d = await jobberQuery(`query($after: String) { jobs(first: 50, after: $after, sort: [{ key: CREATED_AT, direction: DESCENDING }]) { nodes {
+        id jobNumber title jobStatus total createdAt jobberWebUri
+        client { id name }
+        quote { quoteNumber amounts { total depositAmount } }
+        invoices(first: 5) { nodes { id invoiceNumber invoiceStatus issuedDate dueDate jobberWebUri amounts { total invoiceBalance paymentsTotal depositAmount } } }
+        visits(first: 6) { nodes { startAt isComplete completedAt } }
+      } pageInfo { hasNextPage endCursor } } }`, { after });
+      const nodes = d.jobs?.nodes || [];
+      all.push(...nodes);
+      const old = nodes.some((j) => new Date(j.createdAt) < new Date(Date.now() - 200 * 864e5));
+      if (!d.jobs?.pageInfo?.hasNextPage || old) break;
+      after = d.jobs.pageInfo.endCursor;
+    }
+    const jobs = all.filter((j) => LIGHTS_RE.test(j.title || '') && new Date(j.createdAt) > new Date(Date.now() - 200 * 864e5)).map((j) => {
+      const visits = (j.visits?.nodes || []).sort((a, b) => new Date(a.startAt) - new Date(b.startAt));
+      const install = visits[0] || null;
+      const invs = (j.invoices?.nodes || []).filter((i) => !/draft|bad_debt/i.test(i.invoiceStatus || ''));
+      const invoiced = invs.reduce((t, i) => t + (Number(i.amounts?.total) || 0), 0);
+      const balance = invs.reduce((t, i) => t + (Number(i.amounts?.invoiceBalance) || 0), 0);
+      const paid = invs.reduce((t, i) => t + (Number(i.amounts?.paymentsTotal) || 0) + (Number(i.amounts?.depositAmount) || 0), 0);
+      const total = Number(j.total) || Number(j.quote?.amounts?.total) || 0;
+      const installed = !!install?.isComplete;
+      const status = !installed ? 'upcoming' : !invs.length ? 'not-invoiced' : balance > 0.5 ? 'owed' : 'paid';
+      return {
+        id: j.id, number: j.jobNumber, title: j.title, client: j.client?.name || '', url: j.jobberWebUri,
+        total, deposit: Number(j.quote?.amounts?.depositAmount) || 0, installAt: install?.startAt || null, installed,
+        invoiced, paid: Math.round(paid * 100) / 100, balance: Math.round(balance * 100) / 100, status,
+        invoices: invs.map((i) => ({ number: i.invoiceNumber, status: i.invoiceStatus, due: i.dueDate, url: i.jobberWebUri, balance: Number(i.amounts?.invoiceBalance) || 0 })),
+      };
+    }).sort((a, b) => new Date(a.installAt || 0) - new Date(b.installAt || 0));
+    lightsMoneyCache = { data: jobs, time: Date.now() };
+    return res.json({ jobs });
+  } catch (err) {
+    if (lightsMoneyCache) return res.json({ jobs: lightsMoneyCache.data, cached: true, stale: true, error: err.message });
+    return res.status(err.code === 'JOBBER_DISCONNECTED' ? 401 : 500).json({ error: err.message });
+  }
+}
+
 // Recent jobs with their first visit date — light enough not to get throttled.
 // The Lights dashboard decides which are lights jobs (title or client of a lights quote).
 let recentJobsCache = null; // { data, time }
@@ -3367,6 +3413,7 @@ export default async function handler(req, res) {
     if (action === 'today-visits') return handleTodayVisits(req, res);
     if (action === 'open-quotes') return handleOpenQuotes(req, res);
     if (action === 'lights-quotes') return handleLightsQuotes(req, res);
+    if (action === 'lights-money') return handleLightsMoney(req, res);
     if (action === 'new-requests') return handleNewRequests(req, res);
     if (action === 'lights-requests') return handleLightsRequests(req, res);
     if (action === 'recent-jobs') return handleRecentJobs(req, res);

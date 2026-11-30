@@ -57,6 +57,7 @@ import { useLocalPref, PREF_HIDE_BUILDING, PREF_HIDE_SCHEDULE } from './hooks/us
 import { getCurrentAgreementVersion } from './data/employmentAgreement';
 import LoginForm from './components/LoginForm';
 import PushBell from './components/PushBell';
+import InboxBox from './components/InboxBox';
 
 /* ─── Lazy-loaded pages (code-split per route) ─── */
 const Home = lazy(() => import('./pages/Home'));
@@ -1226,7 +1227,7 @@ function AppShell() {
                 <Route path="/messages" element={<Messages />} />
                 <Route path="/leads" element={ownerMode ? <div className="max-w-[1500px] mx-auto space-y-4"><h1 className="text-2xl font-bold text-primary">Requests</h1><RequestsList /></div> : <Navigate to="/" replace />} />
                 <Route path="/range-templates" element={ownerMode ? <RangeTemplates /> : <Navigate to="/" replace />} />
-                <Route path="/work-leads" element={ownerMode ? <div className="max-w-[1500px] mx-auto space-y-4"><div className="flex items-center justify-between gap-2"><h1 className="text-2xl font-bold text-primary">Work new leads</h1><Link to="/range-templates" className="text-sm font-bold text-muted hover:text-primary">Page templates →</Link></div><LeadsStep /></div> : <Navigate to="/" replace />} />
+                <Route path="/work-leads" element={ownerMode ? <div className="max-w-[1500px] mx-auto space-y-4"><div className="flex items-center justify-between gap-2"><h1 className="text-2xl font-bold text-primary">Work new leads</h1><Link to="/range-templates" className="text-sm font-bold text-muted hover:text-primary">Page templates →</Link></div><LeadsStep /><InboxBox /></div> : <Navigate to="/" replace />} />
                 <Route path="/requests" element={<Requests />} />
                 <Route path="/requests/:requestNumber" element={<Requests />} />
                 <Route path="/schedule" element={ownerMode ? <JobberSchedule /> : <Schedule />} />

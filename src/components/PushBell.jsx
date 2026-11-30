@@ -51,8 +51,19 @@ export default function PushBell() {
   };
 
   if (!isOwner) return null;
+  // Can't-miss prompt: Home Screen app, notifications not decided yet, not hidden for today.
+  const hiddenToday = (() => { try { return localStorage.getItem('hub-push-later') === new Date().toDateString(); } catch { return false; } })();
+  const showBar = supported && standalone && !on && typeof Notification !== 'undefined' && Notification.permission === 'default' && !hiddenToday && !open;
   return (
     <div className="relative" ref={ref}>
+      {showBar && (
+        <div className="fixed left-3 right-3 bottom-4 z-[60] rounded-2xl border border-border-subtle bg-card shadow-2xl p-3 flex items-center gap-3">
+          <BellRing size={22} className="shrink-0 text-emerald-500" />
+          <p className="flex-1 text-sm text-primary"><b>Turn on notifications</b><br /><span className="text-xs text-muted">Get a ping when a client opens their estimate or answers.</span></p>
+          <button onClick={() => { setOpen(true); turnOn(); }} className="shrink-0 rounded-lg bg-brand px-3 py-2 text-sm font-bold text-on-brand cursor-pointer">Turn on</button>
+          <button onClick={() => { try { localStorage.setItem('hub-push-later', new Date().toDateString()); } catch { /* storage blocked */ } setMsg(' '); }} className="shrink-0 text-xs text-muted cursor-pointer">Later</button>
+        </div>
+      )}
       <button onClick={() => setOpen((o) => !o)} title="Notifications" className="relative p-1.5 rounded-lg text-muted hover:bg-surface-alt hover:text-primary cursor-pointer">
         {on ? <BellRing size={16} className="text-emerald-500" /> : <Bell size={16} />}
       </button>
