@@ -255,7 +255,7 @@ export default function LightsCrew() {
             return (
               <div className="flex items-center gap-3 rounded-xl border border-[#00DF00]/40 bg-[#00DF00]/10 p-3">
                 <span className="text-3xl">⏱️</span>
-                <p className="text-base leading-snug">With <b>2 people</b>, you should finish in about <b className="text-xl" style={{ color: GREEN }}>{half(job.installManHours / 2)} hours</b><span className="block text-sm text-white/60">{half(job.installManHours)} man-hours total</span></p>
+                <p className="text-base leading-snug">With <b>2 people</b>, you should finish in about <b className="text-xl whitespace-nowrap" style={{ color: GREEN }}>{half(job.installManHours / 2)} hours</b><span className="block text-sm text-white/60">{half(job.installManHours)} man-hours total</span></p>
               </div>
             );
           })()}
