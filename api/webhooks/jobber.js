@@ -237,8 +237,11 @@ export default async function handler(req, res) {
     const ping = topic !== 'REQUEST_CREATE' ? Promise.resolve() : (async () => {
       const { jobberQuery } = await import('../../lib/jobberClient.js');
       const { sendPush } = await import('../../lib/push.js');
+      const { isAgentOn, logAgent } = await import('../../lib/agents.js');
+      if (!(await isAgentOn('new-lead'))) return;
       const d = await jobberQuery(`query($id: EncodedId!) { request(id: $id) { title client { name } property { address { street } } } }`, { id: itemId }).catch(() => null);
       const r = d?.request;
+      logAgent('new-lead', true, `New lead: ${r?.client?.name || 'someone'}${r?.title ? ` · ${r.title}` : ''}`);
       await sendPush({ title: `🆕 New lead: ${r?.client?.name || 'someone'}`, body: [r?.title, r?.property?.address?.street].filter(Boolean).join(' · ') || 'New request in Jobber', url: '/work-leads', tag: `req-${itemId}` });
     })().catch((err) => logHit({ topic, itemId, pushError: err.message }));
     waitUntil(Promise.all([work, hub, ping]));

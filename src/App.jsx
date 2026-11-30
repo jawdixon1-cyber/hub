@@ -48,6 +48,7 @@ import {
   Bell,
   HelpCircle,
   Truck,
+  Bot,
 } from 'lucide-react';
 
 import { supabase } from './lib/supabase';
@@ -118,6 +119,7 @@ const LeadsStep = lazy(() => import('./components/LeadsStep'));
 const RangeTemplates = lazy(() => import('./pages/RangeTemplates'));
 const HQ = lazy(() => import('./pages/HQ'));
 const Agents = lazy(() => import('./pages/Agents'));
+const AiAgents = lazy(() => import('./pages/AiAgents'));
 const Landscaping = lazy(() => import('./pages/Landscaping'));
 const WorkflowManager = lazy(() => import('./pages/WorkflowManager'));
 const NewClient = lazy(() => import('./pages/NewClient'));
@@ -940,6 +942,7 @@ function AppShell() {
                 { id: 'o-hq', path: '/hq', label: 'HQ', icon: Globe },
                 ...(!hideSchedule ? [{ id: 'schedule', path: '/schedule', label: 'Schedule', icon: CalendarDays }] : []),
                 { id: 'o-work-leads', path: '/work-leads', label: 'Work leads', icon: Inbox },
+                { id: 'o-ai-agents', path: '/ai-agents', label: 'AI Agents', icon: Bot },
               ] },
               { id: 'sales', label: 'Sales', items: [
                 { id: 'landscaping', path: '/landscaping', label: 'Landscaping', icon: Trees },
@@ -1185,6 +1188,7 @@ function AppShell() {
                 <Route path="/home" element={ownerMode ? <OwnerHome /> : <Navigate to="/" replace />} />
                 <Route path="/hq" element={ownerMode ? <HQ progress={dailyProgress} /> : <Navigate to="/" replace />} />
                 <Route path="/agents" element={ownerMode ? <Agents /> : <Navigate to="/" replace />} />
+                <Route path="/ai-agents" element={ownerMode ? <AiAgents /> : <Navigate to="/" replace />} />
                 <Route path="/client-base" element={ownerMode ? <Plans /> : <Navigate to="/" replace />} />
                 <Route path="/warm-leads" element={<Navigate to="/client-base" replace />} />
                 <Route path="/plans" element={<Navigate to="/client-base" replace />} />

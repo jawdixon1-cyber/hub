@@ -31,7 +31,7 @@ function PlanPhoto({ side, big = false, marks = null }) {
 }
 
 // A section that opens/closes with one big tap.
-function Fold({ id, title, sub, open, onToggle, children }) {
+function Fold({ id, no, title, sub, open, onToggle, children }) {
   const ref = useRef(null);
   const [seen, setSeen] = useState(open); // render the inside on first open, then keep it (reopening is instant)
   if (open && !seen) setSeen(true);
@@ -39,6 +39,7 @@ function Fold({ id, title, sub, open, onToggle, children }) {
   return (
     <section ref={ref} className="rounded-2xl border border-white/10 overflow-hidden scroll-mt-3">
       <button onClick={() => onToggle(id)} className="w-full flex items-center gap-3 px-4 py-4 bg-white/[0.05] text-left cursor-pointer active:bg-white/10">
+        {no && <span className="w-9 h-9 shrink-0 rounded-full text-black text-lg font-extrabold flex items-center justify-center" style={{ background: GREEN }}>{no}</span>}
         <span className="flex-1"><span className="block text-xl font-extrabold">{title}</span>{sub && <span className="block text-sm text-white/60">{sub}</span>}</span>
         <span className={`text-2xl text-white/70 transition-transform ${open ? 'rotate-90' : ''}`}>›</span>
       </button>
@@ -56,6 +57,25 @@ const GROUPS = [
   ['Power', (it) => /plug|timer/i.test(it.name)],
   ['Other', () => true],
 ];
+
+// Start / end of every lights job (checked on this phone).
+const START_LIST = [['aframe', 'Set up the A-frame sign'], ['vest', 'Put on your vest'], ['vest-stock', 'Vest stocked + organized: lots of males, females, clips']];
+const END_LIST = [['yard-sign', 'Place the yard sign'], ['aframe-up', 'Pick up the A-frame'], ['hangers', 'Door hangers on 10 houses']];
+function Checklist({ list, pre, checked, setChecked }) {
+  return (
+    <div className="rounded-2xl border border-white/10 divide-y divide-white/10 overflow-hidden">
+      {list.map(([k, label]) => {
+        const id = `${pre}:${k}`;
+        return (
+          <label key={k} className={`flex items-center gap-3 px-4 py-4 cursor-pointer ${checked[id] ? 'opacity-50' : ''}`}>
+            <input type="checkbox" checked={!!checked[id]} onChange={(e) => setChecked((c) => ({ ...c, [id]: e.target.checked }))} className="w-7 h-7 shrink-0 accent-[#00DF00]" />
+            <span className={`flex-1 text-lg font-semibold leading-tight ${checked[id] ? 'line-through' : ''}`}>{label}</span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
 
 export default function LightsCrew() {
   const { token } = useParams();
@@ -157,6 +177,15 @@ export default function LightsCrew() {
     saveGroups([...joins.map((g) => g.filter((k) => !keys.includes(k))).filter((g) => g.length > 1), keys]);
   };
   const splitRun = (key) => saveGroups(joins.map((g) => g.filter((k) => k !== key)).filter((g) => g.length > 1));
+  const [installedAt, setInstalledAt] = useState('');
+  const [installing, setInstalling] = useState(false);
+  const [installErr, setInstallErr] = useState('');
+  const pressInstall = async () => {
+    setInstalling(true); setInstallErr('');
+    try { const r = await post({ installed: true }); const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Couldn’t send'); setInstalledAt(j.installedAt); }
+    catch (e) { setInstallErr(`${e.message} — check signal and try again.`); }
+    setInstalling(false);
+  };
   const markDone = (x) => { const d = Object.fromEntries(x.runs.map((r) => [r.key, true])); setDoneMap((m) => ({ ...m, ...d })); queue({ done: d }); };
 
   useEffect(() => {
@@ -200,6 +229,10 @@ export default function LightsCrew() {
 
   return (
     <div className="min-h-screen bg-[#0b0b0d] text-white">
+      {/* Ribbon across the top, like a sale banner */}
+      <div className="sticky top-0 z-40 w-full bg-yellow-400 text-black text-center px-3 py-2 shadow-md" style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}>
+        <p className="text-sm sm:text-base font-extrabold leading-snug">Follow the steps in order · Read them all before you leave</p>
+      </div>
       <div className="mx-auto max-w-3xl px-4 pt-4 pb-10 space-y-6">
         {/* Job */}
         <header className="space-y-3">
@@ -217,6 +250,15 @@ export default function LightsCrew() {
             );
             return job.address ? <a href={`https://maps.apple.com/?q=${encodeURIComponent(job.address)}`} className="block active:opacity-70">{inner}</a> : inner;
           })()}
+          {job.installManHours > 0 && (() => {
+            const half = (n) => Math.max(0.5, Math.round(n * 2) / 2);
+            return (
+              <div className="flex items-center gap-3 rounded-xl border border-[#00DF00]/40 bg-[#00DF00]/10 p-3">
+                <span className="text-3xl">⏱️</span>
+                <p className="text-base leading-snug">With <b>2 people</b>, you should finish in about <b className="text-xl" style={{ color: GREEN }}>{half(job.installManHours / 2)} hours</b><span className="block text-sm text-white/60">{half(job.installManHours)} man-hours total</span></p>
+              </div>
+            );
+          })()}
           {(job.power || job.powerPhoto) && (
             <div className="flex items-center gap-3 rounded-xl border border-yellow-400/40 bg-yellow-400/10 p-3">
               {job.powerPhoto && <img src={job.powerPhoto} alt="Outlet" onClick={() => setBigImg(job.powerPhoto)} className="h-16 w-16 rounded-lg object-cover cursor-zoom-in" />}
@@ -225,8 +267,13 @@ export default function LightsCrew() {
           )}
         </header>
 
-        {/* The plan (Jude's) — tap to open */}
-        <Fold id="plan" title="🗺 The plan" sub={`${sides.length} section${sides.length === 1 ? '' : 's'}${job.extras.length ? ` · ${job.extras.length} extra${job.extras.length === 1 ? '' : 's'}` : ''}`} open={fold.plan} onToggle={toggleFold}>
+        {/* 1 · Start checklist */}
+        <Fold id="start" no={1} title="✅ Start checklist" sub={`${START_LIST.filter(([k]) => checked[`start:${k}`]).length} of ${START_LIST.length} done`} open={fold.start} onToggle={toggleFold}>
+          <Checklist list={START_LIST} pre="start" checked={checked} setChecked={setChecked} />
+        </Fold>
+
+        {/* 2 · The plan (Jude's) + materials — tap to open */}
+        <Fold id="plan" no={2} title="🗺 Plan & materials" sub={`${sides.length} section${sides.length === 1 ? '' : 's'}${job.extras.length ? ` · ${job.extras.length} extra${job.extras.length === 1 ? '' : 's'}` : ''}`} open={fold.plan} onToggle={toggleFold}>
             {design && (
               <div className="rounded-xl bg-white/10 px-3 py-2.5 text-base">💡 <span className="font-bold">Bulbs:</span> {job.style === 'custom' ? `Custom: ${job.customColor || 'ask Jude'}` : design.label}</div>
             )}
@@ -281,7 +328,7 @@ export default function LightsCrew() {
 
         {/* Strands: crew photos + measuring */}
         <section className="rounded-2xl border border-white/10 overflow-hidden">
-          <div className="px-4 py-4 bg-white/[0.05]"><span className="block text-xl font-extrabold">🧵 Strands</span><span className="block text-sm text-white/60">Photos → draw → measure</span></div>
+          <div className="flex items-center gap-3 px-4 py-4 bg-white/[0.05]"><span className="w-9 h-9 shrink-0 rounded-full text-black text-lg font-extrabold flex items-center justify-center" style={{ background: GREEN }}>3</span><span className="flex-1"><span className="block text-xl font-extrabold">🧵 Strands</span><span className="block text-sm text-white/60">Photos → draw → measure</span></span></div>
           <div className="divide-y divide-white/10">
             {/* Site photos: the crew draws the real strands here */}
             <div className="p-3 sm:p-4 space-y-3">
@@ -370,6 +417,29 @@ export default function LightsCrew() {
             {saveState && <p className={`px-4 py-2.5 text-sm font-semibold ${saveState === 'error' ? 'text-red-400' : 'text-white/70'}`}>{saveLabel(saveState)}</p>}
           </div>
         </section>
+
+        {/* 4 · End checklist */}
+        <Fold id="end" no={4} title="🏁 End checklist" sub={`${END_LIST.filter(([k]) => checked[`end:${k}`]).length} of ${END_LIST.length} done`} open={fold.end} onToggle={toggleFold}>
+          <Checklist list={END_LIST} pre="end" checked={checked} setChecked={setChecked} />
+        </Fold>
+
+        {/* 5 · Install */}
+        {(() => {
+          const ready = [...START_LIST.map(([k]) => `start:${k}`), ...END_LIST.map(([k]) => `end:${k}`)].every((k) => checked[k]);
+          const at = installedAt || job.installedAt;
+          return (
+            <section className="rounded-2xl border border-white/10 p-4 space-y-3">
+              <div className="flex items-center gap-3">
+                <span className="w-9 h-9 shrink-0 rounded-full text-black text-lg font-extrabold flex items-center justify-center" style={{ background: GREEN }}>5</span>
+                <span className="block text-xl font-extrabold">🎄 Install</span>
+              </div>
+              {at ? <p className="h-16 rounded-xl flex items-center justify-center text-xl font-extrabold text-black" style={{ background: GREEN }}>✓ Installed · Jude got it</p>
+                : <button onClick={pressInstall} disabled={!ready || installing} className="w-full h-16 rounded-xl text-black text-xl font-extrabold cursor-pointer disabled:opacity-40" style={{ background: GREEN }}>{installing ? 'Sending…' : 'Press Install'}</button>}
+              {!at && !ready && <p className="text-sm text-white/60">Check off steps 1 and 4 first.</p>}
+              {installErr && <p className="text-sm font-semibold text-red-400">{installErr}</p>}
+            </section>
+          );
+        })()}
       </div>
 
       {/* Full-screen plan */}

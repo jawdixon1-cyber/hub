@@ -562,7 +562,8 @@ async function handleRangePage(req, res) {
       const v = q.views || {};
       await save({ ...q, views: { count: (v.count || 0) + 1, first: v.first || now, last: now } });
       const { sendPush } = await import('../lib/push.js');
-      await sendPush({ title: `👀 ${String(q.client || 'A lead').split(' ')[0]} opened their estimate`, body: `${q.service || 'Estimate'} · $${q.low}–$${q.high}${(v.count || 0) ? ` · opened ${(v.count || 0) + 1}×` : ''}`, url: '/work-leads', tag: `view-${token}` });
+      const { isAgentOn, logAgent } = await import('../lib/agents.js');
+      if (await isAgentOn('estimate-alerts')) { logAgent('estimate-alerts', true, `${q.client} opened their estimate`); await sendPush({ title: `👀 ${String(q.client || 'A lead').split(' ')[0]} opened their estimate`, body: `${q.service || 'Estimate'} · $${q.low}–$${q.high}${(v.count || 0) ? ` · opened ${(v.count || 0) + 1}×` : ''}`, url: '/work-leads', tag: `view-${token}` }); }
       return res.json({ ok: true });
     }
     const a = String(req.body?.answer || '');
@@ -573,7 +574,8 @@ async function handleRangePage(req, res) {
       const { sendPush } = await import('../lib/push.js');
       const nm = String(q.client || 'A lead').split(' ')[0];
       const what = { yes: `✅ ${nm} said YES to $${q.low}–$${q.high}`, high: `💸 ${nm} said it's more than expected`, no: `✋ ${nm} said not right now` }[a];
-      await sendPush({ title: what, body: `${q.service || 'Estimate'}${q.street ? ` · ${String(q.street).split(',')[0]}` : ''}`, url: '/work-leads', tag: `ans-${token}` });
+      const { isAgentOn, logAgent } = await import('../lib/agents.js');
+      if (await isAgentOn('estimate-alerts')) { logAgent('estimate-alerts', true, what); await sendPush({ title: what, body: `${q.service || 'Estimate'}${q.street ? ` · ${String(q.street).split(',')[0]}` : ''}`, url: '/work-leads', tag: `ans-${token}` }); }
     }
     return res.json({ ok: true });
   }
@@ -1631,7 +1633,17 @@ async function handleLightsCrew(req, res) {
     }
     const { data: prevRow } = await db.from('app_state').select('value').eq('key', `lq-actual:${id}`).maybeSingle();
     const prev = prevRow?.value || {};
+    // Step 5: crew pressed Install → saved once + ping Jude's phone.
+    if (req.body?.installed) {
+      if (prev.installedAt) return res.json({ ok: true, installedAt: prev.installedAt });
+      const installedAt = new Date().toISOString();
+      const { error: ei } = await db.from('app_state').upsert({ key: `lq-actual:${id}`, value: { ...prev, installedAt }, ...org }, { onConflict: 'key' });
+      if (ei) return res.status(500).json({ error: 'Save failed' });
+      try { const { sendPush } = await import('../lib/push.js'); await sendPush({ title: `🎄 Installed: ${q.client || 'lights job'}`, body: `${q.clientInfo?.address || ''} · crew pressed Install`.replace(/^ · /, ''), url: '/lights-quoter' }); } catch { /* push is best effort */ }
+      return res.json({ ok: true, installedAt });
+    }
     const value = {
+      ...(prev.installedAt ? { installedAt: prev.installedAt } : {}),
       actual: Object.fromEntries(Object.entries({ ...(prev.actual || {}), ...actual }).filter(([, v]) => v !== '')),
       parts: { ...(prev.parts || {}), ...parts },
       done: { ...(prev.done || {}), ...done },
@@ -1660,9 +1672,18 @@ async function handleLightsCrew(req, res) {
   if (req.query.photo != null) {
     const ix = String(req.query.photo);
     if (!/^(\d{1,2}|power)$/.test(ix)) return res.status(404).end();
-    const path = ix === 'power' ? 'p:value->>powerPhoto' : `p:value->angles->${Number(ix)}->>plain`;
-    const { data: ph } = await db.from('app_state').select(path).eq('key', `lq-data:${id}`).maybeSingle();
-    const m = /^data:(image\/[a-z+]+);base64,(.+)$/s.exec(ph?.p || '');
+    // Each photo gets its own small cached row: reading it out of the quote's all-photos row takes ~2 s a photo.
+    const ckey = `lq-crewimg:${id}:${ix}`;
+    const v = String(req.query.v || '');
+    const { data: cached } = await db.from('app_state').select('value').eq('key', ckey).maybeSingle();
+    let src = cached?.value?.v === v && v ? cached.value.src : '';
+    if (!src) {
+      const path = ix === 'power' ? 'p:value->>powerPhoto' : `p:value->angles->${Number(ix)}->>plain`;
+      const { data: ph } = await db.from('app_state').select(path).eq('key', `lq-data:${id}`).maybeSingle();
+      src = ph?.p || '';
+      if (src && v) await db.from('app_state').upsert({ key: ckey, value: { v, src }, ...(metaRow.org_id ? { org_id: metaRow.org_id } : {}) }, { onConflict: 'key' });
+    }
+    const m = /^data:(image\/[a-z+]+);base64,(.+)$/s.exec(src);
     if (!m) return res.status(404).end();
     res.setHeader('Content-Type', m[1]);
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
@@ -1687,7 +1708,13 @@ async function handleLightsCrew(req, res) {
       })),
     };
     // Only cache a good read: a failed/timed-out read cached as 0 sections and the crew saw no plan (Joe Connelly 11-24).
-    if (stamp && !photoErr && photoRow && (plan.sides.length || !(v.angles || []).length)) await db.from('app_state').upsert({ key: `lq-crewplan:${id}`, value: plan, ...(metaRow.org_id ? { org_id: metaRow.org_id } : {}) }, { onConflict: 'key' });
+    if (stamp && !photoErr && photoRow && (plan.sides.length || !(v.angles || []).length)) {
+      const org = metaRow.org_id ? { org_id: metaRow.org_id } : {};
+      await db.from('app_state').upsert({ key: `lq-crewplan:${id}`, value: plan, ...org }, { onConflict: 'key' });
+      // We already have every photo in hand: cache each one in its own row so the crew's photos load fast.
+      const pics = [...plan.sides.map(({ ai }) => [String(ai), v.angles[ai].plain]), ...(v.powerPhoto ? [['power', v.powerPhoto]] : [])];
+      await db.from('app_state').upsert(pics.map(([ix, src]) => ({ key: `lq-crewimg:${id}:${ix}`, value: { v: stamp, src }, ...org })), { onConflict: 'key' });
+    }
   }
   const photoUrl = (ix) => `/api/app-state?key=lights-crew&token=${encodeURIComponent(token)}&photo=${ix}&v=${encodeURIComponent(stamp)}`;
   const [{ data: suppliesRow }, { data: actualRow }, { data: mapRow }] = await Promise.all([
@@ -1733,6 +1760,9 @@ async function handleLightsCrew(req, res) {
     wire: q.wire || '',
     crewMap: mapRow?.value || { photos: [], seq: 0 },
     actualSavedAt: actualRow?.value?.savedAt || '',
+    installedAt: actualRow?.value?.installedAt || '',
+    // Install time goal: labor = 14% of the job, at $20/man-hour (no prices sent to the crew, just hours).
+    installManHours: Number(q.total || q.calcTotal) > 0 ? Math.round(((Number(q.total || q.calcTotal) * 0.14) / 20) * 10) / 10 : 0,
   });
 }
 
@@ -1756,6 +1786,9 @@ export default async function handler(req, res) {
     if (req.query.key === 'lights-form') {
       return handleLightsForm(req, res);
     }
+    // Website quote form (heyjudeslawncare.com/quote) + its photos.
+    if (req.query.key === 'quote-form') { const { handleQuoteForm } = await import('../lib/quoteForm.js'); return handleQuoteForm(req, res); }
+    if (req.query.key === 'quote-img') { const { handleQuoteImg } = await import('../lib/quoteForm.js'); return handleQuoteImg(req, res); }
     // Lights price-range estimate (no login): /estimate/:token.
     if (req.query.key === 'estimate-page') {
       return handleEstimatePage(req, res);
@@ -1764,6 +1797,24 @@ export default async function handler(req, res) {
       return handleLightsEstimate(req, res);
     }
     // Qualification price range (no login): /range/:token.
+    // AI Agents page: GET list + settings + log; POST { id, on } or { run: id }  (owner only)
+    if (req.query.key === 'ai-agents-api') {
+      const tok = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      const { data: who } = tok ? await getSupabaseAdmin().auth.getUser(tok) : { data: null };
+      if (who?.user?.user_metadata?.role !== 'owner') return res.status(401).json({ error: 'Owner only' });
+      const A = await import('../lib/agents.js');
+      const db = getSupabaseAdmin();
+      if (req.method === 'POST' && req.body?.run) return res.json(await A.runAgent(String(req.body.run)));
+      if (req.method === 'POST' && req.body?.id) {
+        const s0 = await A.agentSettings(db);
+        const v = { ...s0, [String(req.body.id)]: { ...(s0[req.body.id] || {}), on: !!req.body.on } };
+        const { data: o } = await db.from('app_state').select('org_id').not('org_id', 'is', null).limit(1).maybeSingle();
+        await db.from('app_state').upsert({ key: 'ai-agents', value: v, ...(o?.org_id ? { org_id: o.org_id } : {}) }, { onConflict: 'key' });
+      }
+      const settings = await A.agentSettings(db);
+      const { data: lg } = await db.from('app_state').select('value').eq('key', 'ai-agents-log').maybeSingle();
+      return res.json({ agents: A.AGENTS.map(({ run, ...a }) => ({ ...a, scheduled: !!run, on: settings[a.id]?.on ?? a.defaultOn ?? true })), log: Array.isArray(lg?.value) ? lg.value : [] });
+    }
     // Hub push notifications: GET ?key=push-key → public key; POST ?key=push-sub { subscription | test } (owner only).
     if (req.query.key === 'push-key') return res.json({ publicKey: process.env.VAPID_PUBLIC_KEY || '' });
     if (req.query.key === 'push-sub' && req.method === 'POST') {
