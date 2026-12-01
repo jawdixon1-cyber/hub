@@ -83,7 +83,7 @@ export async function saveEstimate(est, imgs, orgId) {
   const id = est.id || `le-${Date.now()}`;
   const has = { ...(est.has || {}) };
   const imgRows = [];
-  for (const k of ['photo', 'warm', 'multi', 'x1', 'x2', 'x3']) {
+  for (const k of ['photo', 'warm', 'multi', 'before', 'after', 'x1', 'x2', 'x3']) {
     if (imgs[k] === undefined) continue;
     has[k] = !!imgs[k];
     imgRows.push({ key: `le-img:${id}:${k}`, value: { src: imgs[k] || '' } });

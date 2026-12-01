@@ -1586,6 +1586,13 @@ export default function LightsBusiness({ view, onOpen = null }) {
   }, [rawItems, ordersStored]);
   const [quotes, setQuotes] = useState(() => cachedQuotes() || []); // last list on this device: shows at once, fresh one replaces it
   const [quotesReady, setQuotesReady] = useState(() => !!cachedQuotes()); // quotes load ~2 s after the page; don't say "no quote" before then
+  // Quotes the client already said yes to (Present page / Jobber quote made) count as won for stock, even before a Jobber job exists.
+  const [yesIds, setYesIds] = useState(() => new Set());
+  useEffect(() => {
+    supabase.from('app_state').select('key').or('key.like.lq-yes:%,key.like.lq-jq:%')
+      .then(({ data }) => setYesIds(new Set((data || []).map((r) => r.key.replace(/^lq-(yes|jq):/, '')))), () => {});
+  }, []);
+  const isWon = (q) => statusOf(q) === 'won' || yesIds.has(q.id);
   // Clients with a Hub lights quote: their Jobber jobs are lights jobs whatever the title ("Quote for Heather").
   const quotedClientIds = useMemo(() => new Set(quotes.map((q) => q.clientInfo?.id).filter(Boolean)), [quotes]);
   const isLightsJob = (j) => isLightsTitle(j.title) || !!(j.clientId && quotedClientIds.has(j.clientId));
@@ -1649,12 +1656,13 @@ export default function LightsBusiness({ view, onOpen = null }) {
     const jobClients = new Set();
     Object.values(jobsMap).forEach((j) => {
       jobClients.add(nameKey(j.clientName));
+      if (j.fromQuote) jobClients.add(`q:${j.fromQuote}`);
       if (!j.installed) add(withDefaults(j.materials, items, j.noAuto));
     });
-    quotes.filter((q) => statusOf(q) === 'won' && !jobClients.has(nameKey(q.clientInfo?.name || q.client)))
+    quotes.filter((q) => isWon(q) && !jobClients.has(`q:${q.id}`) && !jobClients.has(nameKey(q.clientInfo?.name || q.client)))
       .forEach((q) => add(withDefaults(q.materials, items)));
     return out;
-  }, [quotes, items, jobsMap]);
+  }, [quotes, items, jobsMap, yesIds]);
 
 
 
@@ -2502,12 +2510,13 @@ export default function LightsBusiness({ view, onOpen = null }) {
           const jobNames = new Set();
           Object.values(jobsMap).forEach((j) => {
             jobNames.add(nameKey(j.clientName));
+            if (j.fromQuote) jobNames.add(`q:${j.fromQuote}`);
             if (j.installed) return;
             Object.entries(withDefaults(j.materials, items, j.noAuto)).forEach(([id, q]) => {
               if (n(q)) (byJob[id] = byJob[id] || []).push([String(j.clientName || 'Job'), n(q), quotes.find((x) => x.id === j.fromQuote)?.kind === 'addon' ? 'addon' : 'job']);
             });
           });
-          quotes.filter((q) => statusOf(q) === 'won' && !jobNames.has(nameKey(q.clientInfo?.name || q.client))).forEach((q) => {
+          quotes.filter((q) => isWon(q) && !jobNames.has(`q:${q.id}`) && !jobNames.has(nameKey(q.clientInfo?.name || q.client))).forEach((q) => {
             Object.entries(withDefaults(q.materials, items)).forEach(([id, v]) => {
               if (n(v)) (byJob[id] = byJob[id] || []).push([String(q.client || 'Quote'), n(v), 'quote']);
             });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { buildShowPrompt } from '../lib/lightsPrompt';
+import { NIGHT_PROMPT, AFTER_DESIGNS, buildAfterPrompt } from '../lib/lightsPrompt';
 import { Camera, Copy, Check, Sparkles, Trash2, Plus, ExternalLink, MapPin, Download } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { priceOf, prices, EST_RATES, toJpeg, withGrid, fileToDataUrl, listEstimates, getEstimateImages, saveEstimate, removeEstimate, estimateUrl, toggleMyView } from '../lib/lightsEstimate';
@@ -116,7 +116,7 @@ export default function LightsEstimate() {
   const pickPhoto = async (file) => {
     if (!file) return;
     setErr('');
-    try { setImg('photo', await toJpeg(await fileToDataUrl(file))); setImg('warm', ''); setImg('multi', ''); } catch (e) { setErr(e.message); }
+    try { setImg('photo', await toJpeg(await fileToDataUrl(file))); setImg('warm', ''); setImg('multi', ''); setImg('before', ''); setImg('after', ''); } catch (e) { setErr(e.message); }
   };
 
   // Paste a screenshot (⌘V) anywhere on the page = house photo.
@@ -195,7 +195,9 @@ export default function LightsEstimate() {
   const GUIDE_NOTE = `
 
 I'm attaching 2 photos of the same house: the clean photo (edit this one) and a lines photo where every roofline that gets lights is traced in bright magenta. Put the lights exactly on those magenta lines and nowhere else. Leave every roofline without a magenta line dark. No magenta in the result.`;
-  const copyPrompt = async (k) => { await navigator.clipboard.writeText(buildShowPrompt(k, '', 1) + (hasLines ? GUIDE_NOTE : '')); setCopiedPrompt(k); setTimeout(() => setCopiedPrompt(''), 2500); };
+  void GUIDE_NOTE;
+  // Before = the house at night, no lights. After = that same night photo with the lights (one prompt per color pattern).
+  const copyPrompt = async (k) => { await navigator.clipboard.writeText(k === 'night' ? NIGHT_PROMPT : buildAfterPrompt(k, hasLines)); setCopiedPrompt(k); setTimeout(() => setCopiedPrompt(''), 2500); };
   const fileBase = (est.client || 'house').replace(/[^a-z0-9]+/gi, '-');
   const downloadLines = () => new Promise((ok) => {
     const img = new Image();
@@ -464,14 +466,21 @@ I'm attaching 2 photos of the same house: the clean photo (edit this one) and a 
                 <button onClick={async () => { const a = document.createElement('a'); a.href = imgs.photo; a.download = `${fileBase}-photo.jpg`; a.click(); if (hasLines) { await new Promise((r) => setTimeout(r, 400)); await downloadLines(); } }}
                   title="Downloads the clean photo and the photo with the lights lines drawn on it" className="flex items-center gap-1 rounded-lg bg-surface-alt px-3 py-2 text-sm font-bold text-primary cursor-pointer"><Download size={14} /> {hasLines ? 'Download both photos' : 'Download photo'}</button>
               </div>
-              <p className="text-xs text-muted">1. Download both photos · 2. Copy a prompt and paste it in ChatGPT with both photos · 3. Drag the result into its box (or click the box, then ⌘V).</p>
+              <p className="text-xs text-muted">1. Download the photo{hasLines ? 's' : ''} · 2. <b>Before:</b> paste the night prompt in ChatGPT with the clean photo · 3. <b>After:</b> paste a color prompt with that night image{hasLines ? ' + the lines photo' : ''} · 4. Drop each result in its box (or click the box, then ⌘V). Their page shows a before/after slider.</p>
               <div className="grid gap-3 sm:grid-cols-2">
-                {['warm', 'multi'].map((k) => (
+                {[['before', 'Before · night, no lights'], ['after', 'After · with lights']].map(([k, label]) => (
                   <div key={k} className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-primary">{k === 'warm' ? 'Warm white' : 'Multicolor'}</p>
-                      <button onClick={() => copyPrompt(k)} className="flex items-center gap-1 text-xs font-semibold text-sky-600 dark:text-sky-400 cursor-pointer">{copiedPrompt === k ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy prompt</>}</button>
+                      <p className="text-xs font-bold text-primary">{label}</p>
+                      {k === 'before' && <button onClick={() => copyPrompt('night')} className="flex items-center gap-1 text-xs font-semibold text-sky-600 dark:text-sky-400 cursor-pointer">{copiedPrompt === 'night' ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy night prompt</>}</button>}
                     </div>
+                    {k === 'after' && (
+                      <div className="flex flex-wrap gap-1">
+                        {AFTER_DESIGNS.map(([d, name]) => (
+                          <button key={d} onClick={() => copyPrompt(d)} className="flex items-center gap-1 rounded-md bg-surface-alt px-2 py-1 text-[11px] font-semibold text-sky-600 dark:text-sky-400 cursor-pointer">{copiedPrompt === d ? <><Check size={11} /> Copied</> : <><Copy size={11} /> {name}</>}</button>
+                        ))}
+                      </div>
+                    )}
                     <div onClick={() => setSlot(k)} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); e.stopPropagation(); putMockup(k, [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/'))); }}
                       className={`block rounded-lg cursor-pointer ${slot === k ? 'ring-2 ring-sky-500' : ''}`}>
                       {imgs[k] ? <img src={imgs[k]} alt="" className="w-full rounded-lg" /> : <div className="aspect-video rounded-lg border-2 border-dashed border-card-border bg-surface-alt flex items-center justify-center text-center px-3 text-xs text-muted">{slot === k ? 'Press ⌘V to paste, or drop the image here' : 'Drop ChatGPT image here'}</div>}

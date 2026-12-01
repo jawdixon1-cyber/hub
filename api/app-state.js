@@ -405,7 +405,7 @@ async function handleLightsEstimate(req, res) {
   }
   if (req.query.img != null) {
     const im = String(req.query.img);
-    if (!['photo', 'warm', 'multi'].includes(im)) return res.status(404).end();
+    if (!['photo', 'warm', 'multi', 'before', 'after'].includes(im)) return res.status(404).end();
     const { data: ph } = await db.from('app_state').select('value').eq('key', `le-img:${id}:${im}`).maybeSingle();
     const m = /^data:(image\/[a-z+]+);base64,(.+)$/s.exec(String(ph?.value?.src || ''));
     if (!m) return res.status(404).end();
@@ -788,6 +788,30 @@ async function handleEstimatePage(req, res) {
   const first = escHtml(String(e.client || '').trim().split(/\s+/)[0]);
   const street = escHtml(String(e.address || '').split(',')[0].trim());
   const money = (n) => `$${(Number(n) || 0).toLocaleString('en-US', Number.isInteger(Math.round((Number(n) || 0) * 100) / 100) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; // cents only when there are some
+  // Before/after slider (night photo → same photo with lights): slides back and forth by itself; drag to take over.
+  const ba = img('before') && (img('after') || img('warm') || img('multi'));
+  const baHtml = ba ? `<div class="hje-ba" aria-label="Before and after">
+          <img src="${img('before')}" alt="Your house tonight">
+          <div class="hje-ba-top"><img src="${img('after') || img('warm') || img('multi')}" alt="Your house with our lights"></div>
+          <div class="hje-ba-bar"><span>‹ ›</span></div>
+          <b class="hje-ba-l">Before</b><b class="hje-ba-r">After</b>
+        </div>
+        <style>
+          .hje-ba{position:relative;border-radius:16px;overflow:hidden;line-height:0;touch-action:pan-y;user-select:none;cursor:ew-resize;--p:50%}
+          .hje-ba>img{width:100%;display:block}
+          .hje-ba-top{position:absolute;inset:0;clip-path:inset(0 0 0 var(--p))}
+          .hje-ba-top img{width:100%;height:100%;object-fit:cover;display:block}
+          .hje-ba-bar{position:absolute;top:0;bottom:0;left:var(--p);width:3px;margin-left:-1.5px;background:#fff;box-shadow:0 0 8px rgba(0,0,0,.5)}
+          .hje-ba-bar span{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:38px;height:38px;border-radius:50%;background:#fff;color:#07090f;font:800 14px/38px Poppins,system-ui,sans-serif;text-align:center}
+          .hje-ba-l,.hje-ba-r{position:absolute;top:10px;padding:5px 10px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font:700 12px/1.2 Poppins,system-ui,sans-serif}
+          .hje-ba-l{left:10px}.hje-ba-r{right:10px}
+        </style>
+        <script>(function(){var el=document.currentScript.previousElementSibling.previousElementSibling;if(!el||!el.classList.contains('hje-ba'))return;var t0=performance.now(),auto=true;
+          function set(p){el.style.setProperty('--p',p+'%')}
+          function tick(t){if(!auto)return;var k=((t-t0)/2200)%2;var x=k<1?k:2-k;x=x*x*(3-2*x);set(8+x*84);requestAnimationFrame(tick)}requestAnimationFrame(tick);
+          function at(e){var r=el.getBoundingClientRect();var cx=(e.touches?e.touches[0].clientX:e.clientX);set(Math.max(0,Math.min(100,(cx-r.left)/r.width*100)))}
+          var down=false;el.addEventListener('pointerdown',function(e){auto=false;down=true;at(e)});window.addEventListener('pointermove',function(e){if(down)at(e)});window.addEventListener('pointerup',function(){down=false});
+        })();</script>` : '';
   const pics = looks.length ? `<div class="hje-pic">${looks.map(([k, label], i) => `<figure data-look="${k}"${i ? ' hidden' : ''}><img src="${img(k)}" alt="${label}">${k === 'photo' ? linesSvg : ''}</figure>`).join('')}</div>
         ${looks.length > 1 ? `<div class="hje-tabs">${looks.map(([k, label], i) => `<button type="button" data-look="${k}"${i ? '' : ' class="on"'}>${label}</button>`).join('')}</div>` : ''}
         ${mock ? '' : '<p class="hje-small">Here&#8217;s your house and what this estimate is based on: the lit rooflines are traced in gold.</p>'}` : '';
@@ -807,7 +831,7 @@ async function handleEstimatePage(req, res) {
         <div class="hje-range">
           <div class="hje-card hje-main">
             ${street ? `<p class="hje-addr">📍 ${street}</p>` : ''}
-            ${pics}
+            ${ba ? baHtml : pics}
             <p class="hje-eyebrow" style="margin-top:18px!important">Your rough estimate</p>
             <p class="hje-price">${money(e.low)} – ${money(e.high)}</p>
             <p class="hje-rough">From a photo, not an exact quote, so it could be off. It all comes down to exact measurements: at your free consultation we measure your roof and plan your exact design and price to the foot.</p>

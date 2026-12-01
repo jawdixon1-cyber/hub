@@ -28,6 +28,18 @@ Make it a realistic dusk/night scene: deep blue sky, natural exposure, accurate 
 The result must look like a real photograph of a professional holiday lighting installation, suitable for a customer mockup.`;
 }
 
+// "After" for the before/after slider: ChatGPT edits the NIGHT photo (the Before) so both line up exactly.
+export const AFTER_DESIGNS = [
+  ['warm', 'Warm white'], ['cool', 'Cool white'], ['multi', 'Multicolor'], ['redwhite', 'Red & white'], ['redgreen', 'Red & green'],
+];
+export function buildAfterPrompt(design, guides = false) {
+  return `I'm attaching the nighttime photo of this house${guides ? ' and a lines photo where every roofline that gets lights is traced in bright magenta' : ''}. Edit the NIGHTTIME photo only: add a professional Christmas light installation and change nothing else.
+
+Install ${DESIGNS[design] || DESIGNS.warm} ${guides ? 'exactly along the magenta lines from the lines photo and nowhere else (leave every roofline without a magenta line dark; no magenta in the result)' : 'along all visible gutter lines, eaves, and gable edges'}, bulbs evenly spaced about 12 inches apart, every bulb facing straight out toward the street, all uniform, none tilted or crooked. Keep all ridge caps bare.${design === 'warm' ? ' Clean, bright warm white — not too yellow.' : ' Keep the color pattern perfectly regular — never break the order.'}
+
+This is the "after" half of a before/after slider, so it must line up pixel-for-pixel with the nighttime photo: same framing, same sky, same exposure, same house, landscaping, cars and shadows. Only add the lights and their soft glow on the house and ground right around them. No lights on trees, bushes or cars. No text or labels. Use your image generator, not code.`;
+}
+
 const lightsFor = (design, custom) => (custom?.trim() ? `C9 LED bulbs in this color pattern: ${custom.trim()}` : (DESIGNS[design] || DESIGNS.warm));
 
 // Prompt for Jude's own ChatGPT: drag in every side's clean + lines photo and
