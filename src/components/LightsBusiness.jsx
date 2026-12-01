@@ -2689,7 +2689,9 @@ export default function LightsBusiness({ view, onOpen = null }) {
           const save = () => {
             if (!orderDraft || (!n(orderDraft.total) && orderDraft.status !== 'draft')) return;
             const isNew = !orderDraft.id;
-            const o = { ...orderDraft, id: orderDraft.id || `ord-${Date.now()}` };
+            // New orders get the next order number (no number sorted them to the bottom of the list).
+            const nextNo = Math.max(0, ...(ordersStored || []).map((x) => n(x.number))) + 1;
+            const o = { ...orderDraft, id: orderDraft.id || `ord-${Date.now()}`, number: orderDraft.number || (isNew ? String(nextNo) : orderDraft.number) };
             // Arrived orders add to Have. Becoming / un-becoming arrived moves stock;
             // editing lines on an arrived order swaps old lines for new.
             const prev = isNew ? null : (ordersStored || []).find((x) => x.id === o.id);

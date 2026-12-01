@@ -16,6 +16,7 @@ const QUICK = [
   { icon: '🪟', label: 'Around the windows', sub: 'Outlined in lights', strands: '', items: [{ id: 'mini-warm-white', qty: 'strands' }] },
   { icon: '🚪', label: 'Around the doors', sub: 'Outlined in lights', strands: '', items: [{ id: 'mini-warm-white', qty: 'strands' }] },
   { icon: '🏠', label: 'Around the garage', sub: 'Outlined in lights', strands: '', items: [{ id: 'mini-warm-white', qty: 'strands' }] },
+  { icon: '🧊', label: 'Icicles', sub: 'Icicle lights hanging along the gutter', price: '', strands: '', items: [] }, // price it like C9: feet × your C9 $/ft
   { icon: '🌲', label: 'Garland', sub: 'Lit garland on the railing or doorway', price: '', strands: 0, items: [{ id: 'garland-9', qty: 1 }] },
 ];
 const money = (n) => `$${Math.round(Number(n) || 0).toLocaleString('en-US')}`;

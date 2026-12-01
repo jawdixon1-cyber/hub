@@ -7,6 +7,7 @@ const DESIGNS = {
   multi: 'classic multicolor C9 LED bulbs in a strict repeating order — red, green, blue, yellow, orange, then red again — never two of the same color next to each other',
   redwhite: 'C9 LED bulbs strictly alternating one red, one pure white (red, white, red, white…) — exactly 1-to-1, never two whites or two reds next to each other',
   redgreen: 'C9 LED bulbs strictly alternating one red, one green (red, green, red, green…) — exactly 1-to-1, never two of the same color next to each other',
+  icicle: 'warm white LED icicle lights — short and long drops in a neat, even repeating pattern hanging straight down from the gutter/eave line (no C9 bulbs)',
 };
 
 export const NIGHT_PROMPT = `Edit this photo into a photorealistic dusk/nighttime exterior photograph of the same house.
@@ -30,12 +31,12 @@ The result must look like a real photograph of a professional holiday lighting i
 
 // "After" for the before/after slider: ChatGPT edits the NIGHT photo (the Before) so both line up exactly.
 export const AFTER_DESIGNS = [
-  ['warm', 'Warm white'], ['cool', 'Cool white'], ['multi', 'Multicolor'], ['redwhite', 'Red & white'], ['redgreen', 'Red & green'],
+  ['warm', 'Warm white'], ['cool', 'Cool white'], ['multi', 'Multicolor'], ['redwhite', 'Red & white'], ['redgreen', 'Red & green'], ['icicle', 'Icicles (warm white)'],
 ];
 export function buildAfterPrompt(design, guides = false) {
   return `I'm attaching the nighttime photo of this house${guides ? ' and a lines photo where every roofline that gets lights is traced in bright magenta' : ''}. Edit the NIGHTTIME photo only: add a professional Christmas light installation and change nothing else.
 
-Install ${DESIGNS[design] || DESIGNS.warm} ${guides ? 'exactly along the magenta lines from the lines photo and nowhere else (leave every roofline without a magenta line dark; no magenta in the result)' : 'along all visible gutter lines, eaves, and gable edges'}, bulbs evenly spaced about 12 inches apart, every bulb facing straight out toward the street, all uniform, none tilted or crooked. Keep all ridge caps bare.${design === 'warm' ? ' Clean, bright warm white — not too yellow.' : ' Keep the color pattern perfectly regular — never break the order.'}
+Install ${DESIGNS[design] || DESIGNS.warm} ${guides ? 'exactly along the magenta lines from the lines photo and nowhere else (leave every roofline without a magenta line dark; no magenta in the result)' : 'along all visible gutter lines, eaves, and gable edges'}, ${design === 'icicle' ? 'drops evenly spaced and hanging straight, all the same pattern the whole way across.' : 'bulbs evenly spaced about 12 inches apart, every bulb facing straight out toward the street, all uniform, none tilted or crooked.'} Keep all ridge caps bare.${design === 'warm' || design === 'icicle' ? ' Clean, bright warm white — not too yellow.' : ' Keep the color pattern perfectly regular — never break the order.'}
 
 This is the "after" half of a before/after slider, so it must line up pixel-for-pixel with the nighttime photo: same framing, same sky, same exposure, same house, landscaping, cars and shadows. Only add the lights and their soft glow on the house and ground right around them. No lights on trees, bushes or cars. No text or labels. Use your image generator, not code.`;
 }

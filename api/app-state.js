@@ -781,10 +781,10 @@ async function handleEstimatePage(req, res) {
   const img = (k) => (e.has?.[k] ? `/api/app-state?key=lights-estimate&amp;token=${tok}&amp;img=${k}&amp;v=${v}` : '');
   const traced = (Array.isArray(e.lines) ? e.lines : []).filter((l) => Array.isArray(l.points) && l.points.length > 1);
   const linesSvg = traced.length ? `<svg class="hje-lines" viewBox="0 0 1000 1000" preserveAspectRatio="none">${traced.map((l) => `<polyline points="${l.points.map((q) => `${Number(q.x) || 0},${Number(q.y) || 0}`).join(' ')}" />`).join('')}</svg>` : '';
-  const mock = img('warm') ? 'warm' : img('multi') ? 'multi' : '';
+  const mock = img('after') ? 'after' : img('warm') ? 'warm' : img('multi') ? 'multi' : '';
   const looks = mock ? [[mock, 'Mockup of your house']] : [['photo', 'Your roofline']].filter(([k]) => img(k)); // mockup when there is one, else their photo with the lines
   const lqImg = (k) => `/api/app-state?key=lights-present&amp;token=${tok}&amp;img=${encodeURIComponent(k)}&amp;v=${encodeURIComponent(lqInfo?.stamp || '')}`;
-  const heroImg = lqInfo ? lqImg(lqInfo.previews ? 'prev:0' : 'side:0') : img('warm') || img('multi') || img('photo'); // mockup across the top when there is one
+  const heroImg = lqInfo ? lqImg(lqInfo.previews ? 'prev:0' : 'side:0') : img('after') || img('warm') || img('multi') || img('photo'); // mockup across the top when there is one
   const first = escHtml(String(e.client || '').trim().split(/\s+/)[0]);
   const street = escHtml(String(e.address || '').split(',')[0].trim());
   const money = (n) => `$${(Number(n) || 0).toLocaleString('en-US', Number.isInteger(Math.round((Number(n) || 0) * 100) / 100) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; // cents only when there are some
