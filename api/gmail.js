@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import Anthropic from '@anthropic-ai/sdk';
 import { getSupabaseAdmin } from '../lib/supabaseAdmin.js';
-import { personalAccount, isPersonal, imapInbox, imapThread, imapArchive, imapTrash, imapLabels, imapTag, imapSend } from '../lib/gmailImap.js';
+import { personalAccount, isPersonal, imapInbox, imapThread, imapArchive, imapTrash, imapLabels, imapTag, imapSend, imapSearch } from '../lib/gmailImap.js';
 
 // Gmail for the Work email step (owner only).
 //   GET  /api/gmail?action=accounts            → connected inboxes
@@ -82,7 +82,7 @@ export async function accessToken(db, account) {
   return t.access_token;
 }
 
-async function gmail(db, account, path, opts = {}) {
+export async function gmail(db, account, path, opts = {}) {
   const token = await accessToken(db, account);
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(`${GMAIL}${path}`, {
@@ -435,6 +435,94 @@ async function handleReceiptCheck(req, res, db) {
   res.json({ results: out });
 }
 
+// Lights supply orders in the work Gmail (Lights at Wholesale, Bulk Christmas Lights… Shopify order confirmations):
+// order #, date, total and each "Item × qty" line. The Material page matches them to supplies and you add them.
+// Shopify order / invoice email lines → [{ name, qty, price, added }]. "Item × 24", variant on the next line,
+// then the prices: (-$x) is a discount, the last plain $ is what you paid for that line. "Added 8" = put on by an invoice.
+function orderItems(lines) {
+  const items = [];
+  lines.forEach((l, i) => {
+    const mm = /^(.{4,160}?)\s*[×x]\s*(\d{1,5})\s*$/.exec(l) || (/^[×x]\s*(\d{1,5})$/.test(l) && lines[i - 1] ? [null, lines[i - 1], l.replace(/\D/g, '')] : null);
+    if (!mm) return;
+    let name = mm[1].replace(/\s*[-–]\s*$/, '').trim();
+    if (/^\(/.test(name) && lines[i - 1] && !/[$×]/.test(lines[i - 1])) name = `${lines[i - 1]} ${name}`; // title wrapped onto 2 lines
+    if (/subtotal|total|shipping|tax|discount/i.test(name)) return;
+    const variant = lines[i + 1] && !/[$×]/.test(lines[i + 1]) && lines[i + 1].length < 80 && /\//.test(lines[i + 1]) ? lines[i + 1] : '';
+    const block = [];
+    for (let k = i + 1; k < Math.min(lines.length, i + 8); k++) { if (/[×]\s*\d/.test(lines[k]) || /^(subtotal|shipping|total)/i.test(lines[k])) break; block.push(lines[k]); }
+    const paid = block.filter((x) => /^\$\s?[\d,]+\.\d{2}$/.test(x)).pop() || (block.join(' ').match(/(?<!\(-?)\$\s?([\d,]+\.\d{2})/) || [])[0] || '';
+    items.push({ name: variant ? `${name} — ${variant}` : name, qty: Number(mm[2]), price: Number(String(paid).replace(/[^\d.]/g, '')) || 0, added: block.some((x) => /^added\b/i.test(x)) });
+  });
+  return items;
+}
+
+export async function scanLightsOrders(db, days = 60) {
+  const { data } = await db.from('app_state').select('key').like('key', `${ACCT}%`);
+  const accounts = (data || []).map((r) => r.key.slice(ACCT.length));
+  const account = accounts.find((a) => !/gmail\.com$/i.test(a)) || accounts[0];
+  if (!account) throw Object.assign(new Error('Connect your work Gmail in the Hub first (Connections).'), { status: 400 });
+  const q = `newer_than:${days}d -in:sent subject:(order OR invoice) (from:lightsatwholesale.com OR from:bulkchristmaslights.com OR "lights at wholesale" OR "bulk christmas lights")`;
+  const { messages = [] } = await gmail(db, account, `/messages?maxResults=80&q=${encodeURIComponent(q)}`);
+  // Subjects first (cheap): confirmations get read in full; shipping updates just set the order's delivery status.
+  const heads = await pool(messages, 6, async ({ id }) => {
+    const m = await gmail(db, account, `/messages/${id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From`);
+    return { id, subject: header(m, 'Subject'), from: nameOf(header(m, 'From')), at: Number(m.internalDate) };
+  });
+  // Personal Gmail too (orders / delivery emails sometimes go there). Its messages come with their text.
+  const personal = await imapSearch(`newer_than:${days}d subject:(order OR invoice) (from:lightsatwholesale.com OR from:bulkchristmaslights.com OR "lights at wholesale" OR "bulk christmas lights")`, 60).catch(() => []);
+  heads.push(...personal.map((p) => ({ id: p.id, subject: p.subject, from: p.from, at: p.at, text: p.text, personal: true })));
+  const ship = {}; // order # → { delivered, out, otw } shipment counts
+  for (const h of heads) {
+    if (!h || h.error) continue;
+    const num = (h.subject.match(/#\s?([A-Z0-9-]{3,})/i) || [])[1]; if (!num) continue;
+    const st = /delivered/i.test(h.subject) ? 'delivered' : /out for delivery/i.test(h.subject) ? 'out' : /shipment|on the way|shipped|on its way/i.test(h.subject) ? 'otw' : '';
+    if (!st) continue;
+    const s0 = ship[num] || (ship[num] = { delivered: 0, out: 0, otw: 0, at: 0 });
+    s0[st] += 1; s0.at = Math.max(s0.at, h.at);
+  }
+  const confirms = heads.filter((h) => h && !h.error && /confirm|thank you for your (order|purchase)|order #\S+ (placed|received)/i.test(h.subject) && !/^re:/i.test(h.subject));
+  const found = await pool(confirms, 4, async ({ id, subject, from, at, text: ptext, personal: isP }) => {
+    const m = isP ? { internalDate: at, threadId: '' } : await gmail(db, account, `/messages/${id}?format=full`);
+    const text = isP ? String(ptext || '') : (bodyText(m.payload) || '');
+    const lines = text.split(/\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const number = (subject.match(/#\s?([A-Z0-9-]{3,})/i) || text.match(/Order\s*#\s?([A-Z0-9-]{3,})/i) || [])[1] || '';
+    // The grand total: the last "Total" line that isn't Subtotal.
+    let total = '';
+    lines.forEach((l, i) => {
+      if (/^(order )?total\b/i.test(l) && !/sub/i.test(l)) {
+        const mm = (`${l} ${lines[i + 1] || ''}`).match(/\$\s?([\d,]+\.\d{2})/);
+        if (mm) total = mm[1].replace(/,/g, '');
+      }
+    });
+    if (!total) total = ((text.match(/\bTotal\b[^\d$]{0,40}\$?\s?([\d,]+\.\d{2})/i) || [])[1] || '').replace(/,/g, '');
+    const items = orderItems(lines);
+    const store = /bulk/i.test(from + subject) ? 'Bulk Christmas Lights' : /wholesale/i.test(from + subject + text.slice(0, 400)) ? 'Lights at Wholesale' : from;
+    const sh = ship[number] || null;
+    // delivered = every shipment we heard about says delivered; partly = some did
+    const delivery = !sh ? '' : sh.delivered && sh.delivered >= sh.otw ? 'delivered' : sh.delivered ? 'partly' : sh.out ? 'out' : 'otw'; // one "on the way" + one "delivered" email per shipment
+    return { id, store, number, subject, date: new Date(Number(m.internalDate)).toISOString().slice(0, 10), total, items, delivery, url: isP ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(personalAccount()?.user || '')}#search/${encodeURIComponent(subject)}` : `https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#all/${m.threadId}` };
+  });
+  // Invoices for an order (#36664, not draft D-numbers): items put on after you ordered ("Added 8") + the updated total.
+  const invHeads = heads.filter((h) => h && !h.error && /^invoice #\d+$/i.test(h.subject.trim()));
+  const invoices = await pool(invHeads, 4, async ({ id, subject, at, text: ptext, personal: isP }) => {
+    const text = isP ? String(ptext || '') : (bodyText((await gmail(db, account, `/messages/${id}?format=full`)).payload) || '');
+    const lines = text.split(/\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    let total = '';
+    lines.forEach((l, i) => { if (/^updated total$/i.test(l) || /^total$/i.test(l)) { const mm = (lines[i + 1] || '').match(/\$\s?([\d,]+\.\d{2})/); if (mm) total = mm[1].replace(/,/g, ''); } });
+    return { number: subject.replace(/\D/g, ''), at, total, items: orderItems(lines) };
+  });
+  for (const inv of invoices.filter((x) => x && !x.error).sort((p, q) => p.at - q.at)) {
+    const o = found.find((x) => x && !x.error && x.number === inv.number); if (!o) continue;
+    const have = new Set(o.items.map((x) => x.name));
+    const added = inv.items.filter((x) => x.added || !have.has(x.name));
+    if (added.length) { o.items = [...o.items, ...added.filter((x) => !have.has(x.name))]; o.added = added; }
+    if (inv.total && Number(inv.total) > Number(o.total || 0)) o.total = inv.total;
+  }
+  const seen = new Set();
+  return found.filter((o) => o && !o.error && o.items.length && o.total)
+    .filter((o) => { const k = `${o.store}#${o.number || o.id}`; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
 export default async function handler(req, res) {
   const db = getSupabaseAdmin();
   const isCallback = String(req.originalUrl || req.url || '').startsWith('/api/gmail-callback') || req.query?.action === 'callback';
@@ -452,6 +540,7 @@ export default async function handler(req, res) {
     }
     if (action === 'accounts' && req.method === 'GET') return await handleAccounts(req, res, db);
     if (action === 'receipt-check' && req.method === 'POST') return await handleReceiptCheck(req, res, db);
+    if (action === 'lights-orders' && req.method === 'GET') return res.json({ orders: await scanLightsOrders(db, Math.min(365, Number(req.query?.days) || 60)) });
     if (action === 'connect' && req.method === 'GET') return await handleConnect(req, res, db, who.user);
     if (isPersonal(account)) {
       if (action === 'inbox' && req.method === 'GET') {

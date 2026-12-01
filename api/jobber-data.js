@@ -3214,7 +3214,7 @@ Property Access - You agree to provide unmitigated access at the scheduled work 
 
 Disclaimers - We will provide all materials and equipment necessary to complete the display. No other person(s) are permitted to make alterations or repairs without prior written consent from Hey Jude's. Any alterations or repairs made by other person(s) will void the inclusive maintenance warranty and any further replacements or repairs performed by Hey Jude's will be considered additional billable services. In certain instances, we may use tape, hot glue, or staples to mount components of the display. These methods are used on an as-needed basis. By accepting the quote, you agree to these installation methods.`;
 
-function lqTermText(years, startYear) {
+export function lqTermText(years, startYear) {
   const ys = Array.from({ length: years }, (_, i) => startYear + i);
   const words = { 2: 'two (2)', 3: 'three (3)' };
   const pay = [];

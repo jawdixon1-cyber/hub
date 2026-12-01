@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { supabase } from '../lib/supabase';
 
 // Present step: exactly what the client's Jobber quote will say, built by the same
 // server code that creates the real quote. Pick seasons + add-ons to see each version.
@@ -9,7 +10,16 @@ const money = (n) => `$${Number(n || 0).toLocaleString('en-US', { minimumFractio
 
 // years/onYears: the plan they picked (saved on the quote) — the preview follows it.
 // linked: their Jobber quote if one already exists ({ id, quoteNumber, status, total }) → shows as synced.
-export default function LightsQuotePreview({ quoteId, years: yearsProp, onYears, linked = null }) {
+export default function LightsQuotePreview({ quoteId, years: yearsProp, onYears, linked: linkedProp = null }) {
+  // The Jobber quote already made for this one (their Accept or the button) — show THAT, not a fresh preview.
+  const [made0, setMade0] = useState(null);
+  useEffect(() => {
+    if (!quoteId) return undefined; let alive = true;
+    supabase.from('app_state').select('value').eq('key', `lq-jq:${quoteId}`).maybeSingle()
+      .then(({ data }) => { if (alive && data?.value?.quoteId) setMade0({ id: data.value.quoteId, quoteNumber: data.value.quoteNumber, status: 'draft', total: data.value.total, years: data.value.years }); });
+    return () => { alive = false; };
+  }, [quoteId]);
+  const linked = linkedProp || made0;
   const { session } = useAuth();
   const token = session?.access_token || '';
   const [yearsLocal, setYearsLocal] = useState(1);

@@ -1,3 +1,4 @@
+import { matchOrderLine } from '../lib/orderMatch';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2, ShoppingCart, ImagePlus, ExternalLink, Phone, MessageSquare, Pencil } from 'lucide-react';
 import { useAppStore } from '../store/AppStoreContext';
@@ -5,7 +6,7 @@ import { Link } from 'react-router-dom';
 import { PlanOverlay, OutletMarks } from './LightsMarkup';
 import { supabase } from '../lib/supabase';
 import { STARTER_SUPPLIES, STYLE_LABEL, quoteMaterials, quoteFeet, packPlan, kindOf } from '../lib/lightsMaterials';
-import { listQuotes, cachedQuotes, getQuote, patchQuoteMeta, openCrewView, referLinks, referInbox, makeReferLink, markReferAdded } from '../lib/lightsStore';
+import { getImages, listQuotes, cachedQuotes, getQuote, patchQuoteMeta, openCrewView, referLinks, referInbox, makeReferLink, markReferAdded } from '../lib/lightsStore';
 import { useJobberList, nameKey } from '../lib/jobberLights';
 import { LIGHTS_INSTALL_TARGET } from '../lib/weeklyBonus';
 import { CrewPhoto } from './CrewStrandMap';
@@ -1069,6 +1070,50 @@ function JobSummary({ jobId, rev, matCost, mats = {}, items = [] }) {
     </div>
   );
 }
+// Add-ons the client said yes to (trunk wraps, bushes…) with their photo, so the crew sees them on the job.
+function JobAddons({ quoteId }) {
+  const [list, setList] = useState(null);
+  const [imgs, setImgs] = useState({});
+  const [perks, setPerks] = useState([]);
+  useEffect(() => {
+    if (!quoteId) return undefined;
+    let live = true;
+    Promise.all([
+      supabase.from('app_state').select('value').eq('key', `lq-ba:${quoteId}`).maybeSingle(),
+      supabase.from('app_state').select('value').eq('key', `lq-jq:${quoteId}`).maybeSingle(),
+    ]).then(async ([{ data: b }, { data: q }]) => {
+      const all = b?.value?.addons || [];
+      const yes = q?.value?.addons;
+      const picked = all.filter((a) => (Array.isArray(yes) ? yes.includes(a.id) : a.on));
+      if (!live) return;
+      setList(picked);
+      setPerks(b?.value?.perks || []);
+      const keys = picked.map((a) => a.photo).filter(Boolean);
+      if (keys.length) { const m = await getImages(keys).catch(() => ({})); if (live) setImgs(m || {}); }
+    }).catch(() => { if (live) setList([]); });
+    return () => { live = false; };
+  }, [quoteId]);
+  if (!list?.length && !perks.length) return null;
+  return (
+    <div className="space-y-1.5">
+      {perks.map((x, i) => <p key={i} className="text-sm font-semibold text-amber-300">🎁 {x.title.replace(/^[^A-Za-z]*/, '')}{x.sub ? <span className="font-normal text-secondary"> — {x.sub}</span> : ''}</p>)}
+      {list?.length > 0 && <p className="text-sm font-semibold text-sky-300">➕ Add-ons sold ({list.length})</p>}
+      <div className="flex flex-wrap gap-2">
+        {(list || []).map((a) => (
+          <div key={a.id} className="w-40 rounded-lg border border-sky-500/40 bg-sky-500/10 overflow-hidden">
+            {a.photo && (imgs[a.photo]
+              ? <a href={imgs[a.photo]} target="_blank" rel="noreferrer"><img src={imgs[a.photo]} alt="" className="w-full h-28 object-cover" /></a>
+              : <div className="h-28 grid place-items-center text-xs text-muted">Loading…</div>)}
+            <div className="px-2 py-1.5">
+              <p className="text-sm font-bold text-primary">{a.label}</p>
+              <p className="text-xs text-secondary">{[a.sub, a.strands ? `${a.strands} strands` : ''].filter(Boolean).join(' · ')}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 function JobPlan({ quoteId }) {
   const [, bump] = useState(0);
   useEffect(() => {
@@ -1506,6 +1551,17 @@ export default function LightsBusiness({ view, onOpen = null }) {
   const setReturns = useAppStore((st) => st.setLightsReturns);
   const [retDraft, setRetDraft] = useState(null); // { itemId, qty, from, refund } — adding a return
   const [orderDraft, setOrderDraft] = useState(null);
+  const [gmailOrders, setGmailOrders] = useState(null); // null · 'loading' · [{ store, number, date, total, items, url }]
+  const findGmailOrders = async () => {
+    setGmailOrders('loading');
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const r = await fetch('/api/gmail?action=lights-orders', { headers: { Authorization: `Bearer ${session?.access_token || ''}` } });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `Error ${r.status}`);
+      setGmailOrders(d.orders || []);
+    } catch (e) { setGmailOrders(null); alert(e.message); }
+  };
   const [openOrder, setOpenOrder] = useState('');
   const [receiptView, setReceiptView] = useState('');
   const [dropOn, setDropOn] = useState('');
@@ -1575,7 +1631,13 @@ export default function LightsBusiness({ view, onOpen = null }) {
   }, [view, quotesReady, quotes]);
   useEffect(() => { refresh(); }, [view]);
   // Keep Jobs + Material in step with quote changes made anywhere (phone, other tab): re-check every minute.
-  useEffect(() => { const t = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60000); return () => clearInterval(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const t = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60000);
+    // …and right away when you come back to this tab (edited a quote in another tab → Jobs/Material catch up).
+    const back = () => { if (document.visibilityState === 'visible') refresh(); };
+    document.addEventListener('visibilitychange', back); window.addEventListener('focus', back);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', back); window.removeEventListener('focus', back); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const patchItem = (id, p) => setItems((list) => (list || []).map((x) => (x.id === id ? { ...x, ...p } : x)));
 
@@ -2070,6 +2132,7 @@ export default function LightsBusiness({ view, onOpen = null }) {
 
           {/* The plan: photos with the lines */}
           {jobQuote(j) && stage !== 'wrap' && stage !== 'takedown' && stage !== 'done' && <JobPlan quoteId={jobQuote(j).id} />}
+          {jobQuote(j) && <JobAddons quoteId={jobQuote(j).id} />}
 
           {(stage === 'materials' || stage === 'schedule' || stage === 'stock' || stage === 'ready') && (open ? editor(j) : (
             <div className="space-y-2"><MustHaveChips mats={mats} items={items} readOnly onlyMissing onAdd={() => {}} />{statusChips(j, mats)}</div>
@@ -2462,10 +2525,12 @@ export default function LightsBusiness({ view, onOpen = null }) {
                 </div>
                 {toBuy.length > 0 && (() => {
                   // One cart per store (each item's store = its product link's site). Lights at Wholesale gets the discount code.
-                  const inCart = toBuy.filter((r) => cartLines(r.x, r.need).length);
-                  const elsewhere = toBuy.filter((r) => !cartLines(r.x, r.need).length);
+                  const atLaw = (x) => !x.url || /lightsatwholesale/i.test(x.url);
+                  const inCart = toBuy.filter((r) => atLaw(r.x) && cartLines(r.x, r.need).length);
+                  const elsewhere = toBuy.filter((r) => !inCart.includes(r));
                   if (!inCart.length) return null;
-                  const storeOf = (x) => { try { const h = new URL(x.url || '').origin; return /lightsatwholesale/i.test(h) || !x.url ? LAW_URL : h; } catch { return LAW_URL; } };
+                  // Everything is ordered from Lights at Wholesale (Jude, 11-30) — one cart there; items they don't sell are listed to order separately.
+                  const storeOf = () => LAW_URL;
                   const stores = [...new Set(inCart.map((r) => storeOf(r.x)))].sort((a, b) => (a === LAW_URL ? -1 : b === LAW_URL ? 1 : 0));
                   const nameOf = (u) => (u === LAW_URL ? 'Lights at Wholesale' : /bulkchristmaslights/i.test(u) ? 'Bulk Christmas Lights' : u.replace(/^https?:\/\/(www\.)?/, ''));
                   return (
@@ -2480,7 +2545,7 @@ export default function LightsBusiness({ view, onOpen = null }) {
                           </div>
                         );
                       })}
-                      {elsewhere.length > 0 && <p className="text-[10px] text-yellow-400">Order separately: {elsewhere.map((r) => r.x.name).join(', ')}</p>}
+                      {elsewhere.length > 0 && <p className="text-[10px] text-yellow-400">Not in the cart (no Lights at Wholesale link): {elsewhere.map((r) => r.x.name).join(', ')}</p>}
                     </div>
                   );
                 })()}
@@ -2537,9 +2602,10 @@ export default function LightsBusiness({ view, onOpen = null }) {
                       </span>
                     </button>
                     {buy && !open && (
-                      <div className="flex items-center gap-3 px-4 pb-2.5 -mt-1 pl-[116px] text-xs">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2.5 -mt-1 pl-[116px] text-xs">
                         <a href={orderUrl(x)} target="_blank" rel="noreferrer" className="font-semibold text-red-400 hover:underline">🛒 Order {plan ? plan.text : `${Math.ceil(need)} ${x.unit}`}</a>
                         <button onClick={() => patchItem(x.id, { extraOnOrder: n(x.extraOnOrder) + (plan ? plan.qty : Math.ceil(need)) })} className="text-muted hover:text-primary underline cursor-pointer">I ordered it</button>
+                        {x.priceMatch && <span className="basis-full text-[11px] text-yellow-300">💲 Order from Lights at Wholesale, but ask them to price match: {x.priceMatch}{x.priceMatchUrl && <> · <a href={x.priceMatchUrl} target="_blank" rel="noreferrer" className="underline font-semibold">their page ↗</a></>}</span>}
                       </div>
                     )}
                     {n(x.extraOnOrder) > 0 && !open && (
@@ -2659,8 +2725,76 @@ export default function LightsBusiness({ view, onOpen = null }) {
             <div className="rounded-xl border border-border-default bg-card p-4 space-y-3">
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <p className="text-sm font-semibold text-primary">Real orders</p>
-                <button onClick={() => setOrderDraft(blank)} className="inline-flex items-center gap-1 text-sm font-medium text-brand-text hover:underline cursor-pointer"><Plus size={14} /> Log order</button>
+                <span className="flex items-center gap-3">
+                  <button onClick={findGmailOrders} disabled={gmailOrders === 'loading'} className="inline-flex items-center gap-1 text-sm font-medium text-brand-text hover:underline cursor-pointer disabled:opacity-50">📧 {gmailOrders === 'loading' ? 'Checking Gmail…' : 'Find orders in Gmail'}</button>
+                  <button onClick={() => setOrderDraft(blank)} className="inline-flex items-center gap-1 text-sm font-medium text-brand-text hover:underline cursor-pointer"><Plus size={14} /> Log order</button>
+                </span>
               </div>
+              {/* Orders found in the work Gmail that aren't logged yet: Add opens them below to check, then Save. */}
+              {Array.isArray(gmailOrders) && (() => {
+                const day = (d) => new Date(`${d}T12:00:00`).getTime();
+                // Which logged order is this email? Same order #, same total, or same store ±1 day with mostly the same items.
+                const loggedAs = (g) => {
+                  const ids = g.items.map((x) => matchOrderLine(x.name, x.qty, items).itemId).filter(Boolean);
+                  const list = ordersStored || [];
+                  // Strongest match first: order # → same total → same store ±1 day with mostly the same items.
+                  return list.find((o) => (o.ref && o.ref === `${g.store}#${g.number}`) || (g.number && String(o.items || '').includes(`#${g.number}`)))
+                    || list.find((o) => n(g.total) > 0 && Math.abs(n(o.total) - n(g.total)) < 0.5)
+                    || list.find((o) => o.store === g.store && Math.abs(day(o.date) - day(g.date)) <= 864e5 * 1.5 && ids.length && ids.filter((id) => (o.lines || []).some((l) => l.itemId === id)).length >= Math.ceil(ids.length / 2));
+                };
+                const rows = gmailOrders.map((g) => ({ g, o: loggedAs(g) }));
+                const fresh = rows.filter((r) => !r.o);
+                const toArrive = rows.filter((r) => r.o && r.g.delivery === 'delivered' && (r.o.status || 'arrived') === 'otw');
+                // Items an invoice put on after you ordered that aren't on the logged order yet.
+                const extras = rows.filter((r) => r.o && r.g.added?.length).map((r) => ({ ...r, lines: r.g.added.map((x) => { const m = matchOrderLine(x.name, x.qty, items); return { itemId: m.itemId, qty: m.units, price: x.price || '', emailName: `${x.qty}× ${x.name}` }; }).filter((l) => !l.itemId || !(r.o.lines || []).some((y) => y.itemId === l.itemId)) })).filter((r) => r.lines.length);
+                const addExtras = ({ o, g, lines }) => {
+                  const here = (o.status || 'arrived') === 'arrived';
+                  const ok = lines.filter((l) => l.itemId);
+                  if (here) moveStock(ok, 'onHand', 1);
+                  setOrders((list) => (list || []).map((x) => (x.id === o.id ? { ...x, total: n(g.total) > n(x.total) ? g.total : x.total, ref: x.ref || `${g.store}#${g.number}`, lines: [...(x.lines || []), ...ok.map((l) => ({ itemId: l.itemId, qty: l.qty, price: l.price, ...(here ? { arrived: true } : {}) }))], items: `${x.items ? `${x.items} · ` : ''}invoice: ${lines.map((l) => l.emailName).join(', ')}` } : x)));
+                };
+                const DEL = { delivered: ['✓ Delivered', 'text-emerald-400'], partly: ['Partly delivered', 'text-yellow-400'], out: ['Out for delivery', 'text-sky-400'], otw: ['On the way', 'text-muted'] };
+                return (
+                  <div className="rounded-lg border border-border-default bg-surface-alt/40 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-primary">Gmail, last 60 days: {gmailOrders.length} order{gmailOrders.length === 1 ? '' : 's'} · {rows.length - fresh.length} already on your list · {fresh.length} new</p>
+                      <button onClick={() => setGmailOrders(null)} className="text-[11px] text-muted hover:text-primary cursor-pointer">Close</button>
+                    </div>
+                    {toArrive.length > 1 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] text-muted">Delivered — tap to add them to Have:</p>
+                        <button onClick={() => toArrive.forEach(({ o }) => arrived(o))} className="px-3 py-1 rounded-md bg-emerald-500 text-white text-xs font-semibold cursor-pointer">Mark all {toArrive.length} arrived</button>
+                      </div>
+                    )}
+                    {toArrive.map(({ g, o }) => (
+                      <div key={`a${g.id}`} className="flex items-center gap-3 flex-wrap rounded-md bg-emerald-500/10 border border-emerald-500/30 px-3 py-2">
+                        <p className="flex-1 min-w-[200px] text-sm text-primary">📦 <b>Order {o.number}</b> <span className="text-muted">#{g.number}</span> · Gmail says it’s been delivered</p>
+                        <button onClick={() => arrived(o)} className="px-3 py-1 rounded-md bg-emerald-500 text-white text-xs font-semibold cursor-pointer">Mark arrived</button>
+                      </div>
+                    ))}
+                    {fresh.map(({ g }) => (
+                      <div key={g.id} className="flex items-center gap-3 flex-wrap rounded-md bg-card px-3 py-2">
+                        <div className="flex-1 min-w-[200px]">
+                          <p className="text-sm font-semibold text-primary">{g.store} #{g.number} · {money(n(g.total))} {g.delivery && <span className={`ml-1 text-[11px] font-semibold ${DEL[g.delivery][1]}`}>{DEL[g.delivery][0]}</span>}</p>
+                          <p className="text-[11px] text-muted truncate">{g.date} · {g.items.map((x) => `${x.qty}× ${x.name}`).join(' · ')}</p>
+                        </div>
+                        <a href={g.url} target="_blank" rel="noopener noreferrer" className="text-[11px] text-muted hover:text-primary underline">Email</a>
+                        <button onClick={() => {
+                          const lines = g.items.map((x) => { const m = matchOrderLine(x.name, x.qty, items); return { itemId: m.itemId, qty: m.units, price: x.price || '', emailName: `${x.qty}× ${x.name}` }; });
+                          setOrderDraft({ ...blank, date: g.date, store: g.store, ref: `${g.store}#${g.number}`, total: g.total, items: `#${g.number} — ${g.items.map((x) => `${x.qty}× ${x.name}`).join(', ')}`, lines, status: g.delivery === 'delivered' ? 'arrived' : 'otw' });
+                        }} className="px-3 py-1 rounded-md bg-brand text-on-brand text-xs font-semibold cursor-pointer">Add</button>
+                      </div>
+                    ))}
+                    {extras.map((r) => (
+                      <div key={`x${r.g.id}`} className="flex items-center gap-3 flex-wrap rounded-md bg-sky-500/10 border border-sky-500/30 px-3 py-2">
+                        <p className="flex-1 min-w-[200px] text-sm text-primary">🧾 <b>Order {r.o.number}</b> <span className="text-muted">#{r.g.number}</span> · invoice added <b>{r.lines.map((l) => { const it = items.find((x) => x.id === l.itemId); return it ? `${l.qty} ${it.name}` : l.emailName; }).join(', ')}</b>{n(r.g.total) > n(r.o.total) ? <> · total {money(n(r.o.total))} → {money(n(r.g.total))}</> : null}</p>
+                        <button onClick={() => addExtras(r)} className="px-3 py-1 rounded-md bg-sky-500 text-white text-xs font-semibold cursor-pointer">Add to order</button>
+                      </div>
+                    ))}
+                    {!fresh.length && !toArrive.length && !extras.length && <p className="text-[11px] text-muted">Nothing new — your list matches Gmail ✓</p>}
+                  </div>
+                );
+              })()}
               {/* Money, top to bottom: what you spent vs what the Hub counts, then where that stock is going. */}
               {(() => {
                 const at = (qty, x) => Math.max(0, qty) * n(x.cost);
@@ -2776,7 +2910,11 @@ export default function LightsBusiness({ view, onOpen = null }) {
                         return (
                           <div key={i} className="flex items-center gap-2.5">
                             {it?.image ? <img src={it.image} alt="" className="w-8 h-8 rounded-md object-cover bg-white" /> : <span className="w-8 h-8 rounded-md bg-surface-alt" />}
-                            <span className="flex-1 text-sm text-primary truncate">{it?.name}</span>
+                            {it ? <span className="flex-1 text-sm text-primary truncate" title={l.emailName || ''}>{it.name}</span> : (
+                              <span className="flex-1 min-w-0">
+                                <select value="" onChange={(e) => setLine(i, { itemId: e.target.value })} className="w-full rounded-md border border-yellow-500/50 bg-card px-2 py-1 text-sm text-primary outline-none"><option value="">Which item? {l.emailName || ''}</option>{items.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+                              </span>
+                            )}
                             <NumInput value={l.qty} onChange={(v) => setLine(i, { qty: v })} className="w-20" />
                             <span className="w-10 text-xs text-muted">{it?.unit}</span>
                             <span className="text-xs text-muted">$</span>

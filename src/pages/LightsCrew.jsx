@@ -59,7 +59,7 @@ const GROUPS = [
 ];
 
 // Start / end of every lights job (checked on this phone).
-const START_LIST = [['aframe', 'Set up the A-frame sign'], ['materials', 'Get all the materials out', 'MATS'], ['vest', 'Put on your vest'], ['vest-stock', 'Load your vest!', [['male', '10+ males on the RIGHT 😏 (always right)'], ['fem', '10+ females on the LEFT'], ['backs', '20+ backs'], ['own', 'Each one in its OWN section'], ['bulbs', '5 extra bulbs'], ['clips', '5 extra clips'], ['snips', 'Snips on one chest side'], ['phone', 'Phone on the OTHER chest side'], ['nothing', 'Nothing else in it!']]]];
+const START_LIST = [['aframe', 'Set up the A-frame sign'], ['packout', 'Get the Packout toolbox out'], ['goat', 'Get the goat out (if needed)'], ['materials', 'Get all the materials out', 'MATS'], ['vest', 'Put on your vest'], ['vest-stock', 'Load your vest!', [['male', '10+ males on the RIGHT 😏 (always right)'], ['fem', '10+ females on the LEFT'], ['backs', '20+ backs'], ['own', 'Each one in its OWN section'], ['bulbs', '5 extra bulbs'], ['clips', '5 extra clips'], ['snips', 'Snips on one chest side'], ['phone', 'Phone on the OTHER chest side'], ['nothing', 'Nothing else in it!']]]];
 const END_LIST = [['yard-sign', 'Place the yard sign'], ['hangers', 'Door hangers on 10 houses'], ['toolboxes', 'Put everything back in the toolboxes'], ['aframe-up', 'Pick up the A-frame']];
 // Plug lines with this job's amount + type, e.g. "10+ black males on the RIGHT".
 function plugLabel(label, materials, re) {
@@ -284,6 +284,15 @@ export default function LightsCrew() {
     return [label, items];
   }).filter(([, items]) => items.length);
   // Gear every job needs, checked with the materials.
+  // Free gutter cleaning sold → shows as #2 in "This job" (not in the start checklist).
+  const gutterPerk = (job.perks || []).find((x) => x.cat === 'gutter' || /gutter/i.test(x.title));
+  const startList = START_LIST;
+  // What this job is, numbered: roofline, roof + gutters (if sold), then the add-ons.
+  const work = [
+    ...(sides.length ? ['Roofline'] : []),
+    ...(gutterPerk ? ["Gutters and roof cleaned off where we're working"] : []),
+    ...((job.addons || []).length ? [`Add-ons: ${job.addons.map((a) => `${a.label}${a.strands ? ` (${a.strands} strands)` : ''}`).join(', ')}`] : []),
+  ];
   const GEAR = [['gear-ladders', '2 multi-purpose ladders'], ['gear-toolbox', 'Packed toolbox'], ['gear-trash', 'Trash can']];
   const done = job.materials.filter((m) => checked[m.id]).length + GEAR.filter(([g]) => checked[g]).length;
   const matTotal = job.materials.length + GEAR.length;
@@ -332,7 +341,7 @@ export default function LightsCrew() {
 
         {/* 1 · Start checklist */}
         <Fold id="start" no={1} title="Start checklist" open={fold.start} onToggle={toggleFold}>
-          <Checklist list={START_LIST} pre="start" checked={checked} setChecked={setChecked} materials={job.materials}
+          <Checklist list={startList} pre="start" checked={checked} setChecked={setChecked} materials={job.materials}
             mats={{ done, total: matTotal, node: (
             <div className="ml-3 pl-4 border-l-2 border-white/15">
               <p className="pt-2 pb-0.5 text-xs font-bold uppercase tracking-wide text-white/50">Gear</p>
@@ -366,6 +375,17 @@ export default function LightsCrew() {
         <Fold id="strands" no={2} title="Strand plan" sub="Photos → draw → measure" open={fold.strands} onToggle={toggleFold}>
           <div className="-mx-3 sm:-mx-4">
           <div className="divide-y divide-white/10">
+            {/* What this job is, numbered: roofline, roof + gutters (if sold), then each add-on. */}
+            {(() => {
+
+              if (work.length < 2) return null;
+              return (
+                <div className="p-3 sm:p-4"><div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-2.5 space-y-1">
+                  <p className="text-sm font-bold uppercase tracking-wide text-amber-300">This job</p>
+                  {work.map((w, i) => <p key={i} className="text-base font-bold"><span className="text-amber-300">#{i + 1}</span> {w}{/^Add-ons/.test(w) ? ' (photos below)' : ''}</p>)}
+                </div></div>
+              );
+            })()}
             {/* The plan, right here while they draw + measure. Swipe sideways, tap for full screen. */}
             {sides.length > 0 && (
               <div className="p-3 sm:p-4 space-y-2">
@@ -380,6 +400,22 @@ export default function LightsCrew() {
                 </div>
             {design && (
               <div className="rounded-xl bg-white/10 px-3 py-2.5 text-base">💡 <span className="font-bold">Bulbs:</span> {job.style === 'custom' ? `Custom: ${job.customColor || 'ask Jude'}` : design.label}</div>
+            )}
+            {(job.addons || []).length > 0 && (
+              <div className="space-y-2">
+                <h3 className="text-lg font-extrabold">➕ Add-ons sold</h3>
+                <div className="flex gap-2 overflow-x-auto snap-x -mx-3 px-3 sm:mx-0 sm:px-0 pb-1">
+                  {job.addons.map((a) => (
+                    <div key={a.id} className="shrink-0 w-[70%] sm:w-[40%] snap-start rounded-xl overflow-hidden border border-sky-400/40 bg-sky-500/10">
+                      {a.photo && <a href={a.photo} target="_blank" rel="noreferrer"><img src={a.photo} alt="" className="w-full aspect-[4/3] object-cover" /></a>}
+                      <div className="px-3 py-2">
+                        <p className="text-base font-bold">{a.label}</p>
+                        <p className="text-sm text-white/60">{[a.sub, a.strands ? `${a.strands} strands` : ''].filter(Boolean).join(' · ')}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
             {job.extras.length > 0 && (
               <div className="space-y-2">
@@ -498,7 +534,7 @@ export default function LightsCrew() {
 
         {/* 5 · Install */}
         {(() => {
-          const ready = [...START_LIST.filter(([k]) => k !== 'materials').map(([k]) => `start:${k}`), ...END_LIST.map(([k]) => `end:${k}`)].every((k) => checked[k]) && done === matTotal;
+          const ready = [...startList.filter(([k]) => k !== 'materials').map(([k]) => `start:${k}`), ...END_LIST.map(([k]) => `end:${k}`), ...(work.length > 1 ? work.map((_, i) => `work:${i}`) : [])].every((k) => checked[k]) && done === matTotal;
           const at = installedAt || job.installedAt;
           return (
             <section className="rounded-2xl border border-white/10 p-4 space-y-3">
@@ -506,6 +542,18 @@ export default function LightsCrew() {
                 <span className="w-9 h-9 shrink-0 rounded-full text-black text-lg font-extrabold flex items-center justify-center" style={{ background: GREEN }}>4</span>
                 <span className="block text-xl font-extrabold">Install</span>
               </div>
+              {!at && work.length > 1 && (
+                <div className="space-y-2">
+                  <p className="text-base font-bold">Are these all done?</p>
+                  {work.map((w, i) => (
+                    <button key={i} onClick={() => setChecked((c) => ({ ...c, [`work:${i}`]: !c[`work:${i}`] }))}
+                      className={`w-full flex items-center gap-3 rounded-xl border p-3 text-left cursor-pointer ${checked[`work:${i}`] ? 'border-green-400/60 bg-green-500/15' : 'border-white/15 bg-white/[0.04]'}`}>
+                      <span className={`w-7 h-7 shrink-0 rounded-md flex items-center justify-center font-extrabold ${checked[`work:${i}`] ? 'text-black' : 'border-2 border-white/40'}`} style={checked[`work:${i}`] ? { background: GREEN } : {}}>{checked[`work:${i}`] ? '✓' : ''}</span>
+                      <span className="text-base font-bold"><span className="text-amber-300">#{i + 1}</span> {w}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
               {at ? <p className="h-16 rounded-xl flex items-center justify-center text-xl font-extrabold text-black" style={{ background: GREEN }}>✓ Installed · Jude got it</p>
                 : <button onClick={pressInstall} disabled={!ready || installing} className="w-full h-16 rounded-xl text-black text-xl font-extrabold cursor-pointer disabled:opacity-40" style={{ background: GREEN }}>{installing ? 'Sending…' : 'Press Install'}</button>}
               {installErr && <p className="text-sm font-semibold text-red-400">{installErr}</p>}

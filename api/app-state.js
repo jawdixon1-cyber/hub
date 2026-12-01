@@ -1724,6 +1724,18 @@ async function handleLightsCrew(req, res) {
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     return res.status(200).send(Buffer.from(m[2], 'base64'));
   }
+  // GET …&aimg=<add-on id> → that sold add-on's photo.
+  if (req.query.aimg != null) {
+    const { data: ba } = await db.from('app_state').select('value').eq('key', `lq-ba:${id}`).maybeSingle();
+    const key = (ba?.value?.addons || []).find((a) => a.id === String(req.query.aimg))?.photo || '';
+    if (!/^lq-img:/.test(key)) return res.status(404).end();
+    const { data: im } = await db.from('app_state').select('p:value->>src').eq('key', key).maybeSingle();
+    const m = /^data:(image\/[a-z+]+);base64,(.+)$/s.exec(im?.p || '');
+    if (!m) return res.status(404).end();
+    res.setHeader('Content-Type', m[1]);
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    return res.status(200).send(Buffer.from(m[2], 'base64'));
+  }
   // GET …&cpic=<pid> → one crew photo.
   if (req.query.cpic != null) {
     const pid = String(req.query.cpic);
@@ -1766,6 +1778,8 @@ async function handleLightsCrew(req, res) {
     db.from('app_state').select('value').eq('key', 'greenteam-lightsSupplies').maybeSingle(),
     db.from('app_state').select('value').eq('key', `lq-actual:${id}`).maybeSingle(),
     db.from('app_state').select('value').eq('key', `lq-crewmap:${id}`).maybeSingle(),
+    db.from('app_state').select('value').eq('key', `lq-ba:${id}`).maybeSingle(),
+    db.from('app_state').select('value').eq('key', `lq-jq:${id}`).maybeSingle(),
   ]);
   const [{ data: stampRow }, { data: cacheRow }] = await Promise.all([
     db.from('app_state').select('updated_at').eq('key', `lq-data:${id}`).maybeSingle(),
@@ -1793,7 +1807,11 @@ async function handleLightsCrew(req, res) {
     }
   }
   const photoUrl = (ix) => `/api/app-state?key=lights-crew&token=${encodeURIComponent(token)}&photo=${ix}&v=${encodeURIComponent(stamp)}`;
-  const [{ data: suppliesRow }, { data: actualRow }, { data: mapRow }] = await restP;
+  const [{ data: suppliesRow }, { data: actualRow }, { data: mapRow }, { data: baRow }, { data: jqRow }] = await restP;
+  // Add-ons the client said yes to (the Jobber quote's list when it was made, else the ones switched on).
+  const yesAddons = jqRow?.value?.addons;
+  const addons = (baRow?.value?.addons || []).filter((a) => (Array.isArray(yesAddons) ? yesAddons.includes(a.id) : a.on))
+    .map((a) => ({ id: a.id, label: a.label || '', sub: a.sub || '', strands: a.strands || '', photo: a.photo ? `/api/app-state?key=lights-crew&token=${encodeURIComponent(token)}&aimg=${encodeURIComponent(a.id)}&v=${encodeURIComponent(a.photo.split(':').pop())}` : '' }));
   const supplies = Array.isArray(suppliesRow?.value) ? suppliesRow.value : [];
   // Same as the quote screen: a timer + 10 male / 10 female plugs (black) unless the quote already has that kind.
   const mats = { ...(q.materials || {}) };
@@ -1830,6 +1848,8 @@ async function handleLightsCrew(req, res) {
     style: q.style || '',
     customColor: q.customColor || '',
     extras: q.extras || [],
+    addons,
+    perks: (baRow?.value?.perks || []).map((x) => ({ title: x.title || '', sub: x.sub || '', cat: x.cat || '' })),
     materials,
     sides,
     actual: actualRow?.value?.actual || {},

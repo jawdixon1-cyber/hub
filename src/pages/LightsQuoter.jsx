@@ -7,6 +7,7 @@ import LightsQuotePreview from '../components/LightsQuotePreview';
 import LightsExtras from '../components/LightsExtras';
 import { extrasStrands, STRAND_FT as EXTRA_STRAND_FT } from '../lib/lightsExtras';
 import LightsAddons from '../components/LightsAddons';
+import { addonTotals } from '../lib/lightsAddonMath';
 import LightsOffers from '../components/LightsOffers';
 import LightsPairs from '../components/LightsPairs';
 import { DESIGNS } from '../lib/lightsDesigns';
@@ -286,6 +287,15 @@ export default function LightsQuoter() {
   const [extras, setExtras] = useState([]); // columns, railings, trees, bushes… [{ id, side, x, y, type, run, around, wraps, width, strands, label }] // { stepNumber: true } — confirmed steps (6 + 7 use matOk / linesOk so changes un-confirm)
   const [clientInfo, setClientInfo] = useState(null); // Jobber client picked from search
   const [loaded, setLoaded] = useState(false);
+  // On open: re-sync what the add-ons use (wreaths, bows, mini strands…) from the Add-ons step,
+  // so Materials never keeps an add-on's old items after it changed.
+  useEffect(() => {
+    if (!loaded || !savedId) return undefined; let alive = true;
+    supabase.from('app_state').select('value').eq('key', `lq-ba:${savedId}`).maybeSingle()
+      .then(({ data }) => { if (alive && data?.value?.addons) applyAddonMats(addonTotals(data.value.addons)); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, savedId]);
   const [saved, setSaved] = useState(() => cachedQuotes() || []); // last list on this device: shows at once, fresh one replaces it
   const [listOpen, setListOpen] = useState(false);
   const [flash, setFlash] = useState('');
