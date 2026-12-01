@@ -257,6 +257,34 @@ async function handleLightsPresent(req, res) {
       const { data: ph } = await db.from('app_state').select(path).eq('key', `lq-data:${id}`).maybeSingle();
       return sendImg(ph?.p);
     }
+    // plan:<n> = that house photo with its plan drawn on (light runs, zip cords, power) — for the Jobber quote.
+    if (/^plan:\d{1,2}$/.test(im)) {
+      const n = Number(im.slice(5));
+      const { data: ph } = await db.from('app_state').select(`p:value->angles->${n}->>plain, w:value->angles->${n}->w, h:value->angles->${n}->h, lines:value->angles->${n}->lines, jumps:value->angles->${n}->jumps, outlets:value->angles->${n}->outlets`).eq('key', `lq-data:${id}`).maybeSingle();
+      const m = /^data:image\/[a-z+]+;base64,(.+)$/s.exec(String(ph?.p || ''));
+      if (!m) return res.status(404).end();
+      try {
+        const sharp = (await import('sharp')).default;
+        const src = Buffer.from(m[1], 'base64');
+        const meta = await sharp(src).metadata();
+        const W = Number(ph.w) || meta.width; const H = Number(ph.h) || meta.height;
+        const hex = (k) => ({ black: '#111111', green: '#1F7A35' }[k] || '#FFFFFF');
+        const sw = Math.max(2, Math.round(Math.max(W, H) / 450)) * 1.35;
+        const pts = (l) => (l.pts || [{ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }]).map((q) => `${Number(q.x) || 0},${Number(q.y) || 0}`).join(' ');
+        const line = (l, jump) => {
+          const c = hex(l.color); const dark = c === '#111111';
+          return `<polyline points="${pts(l)}" fill="none" stroke="${dark ? '#fff' : '#000'}" stroke-opacity="${dark ? 0.8 : 0.45}" stroke-width="${dark ? sw * 2.4 : sw * 2}" stroke-linecap="round" stroke-linejoin="round"/>`
+            + `<polyline points="${pts(l)}" fill="none" stroke="${c}" stroke-width="${jump ? sw * 1.3 : sw}" stroke-linecap="round" stroke-linejoin="round"${jump ? ` stroke-dasharray="0.01 ${sw * 2.3}"` : ''}/>`;
+        };
+        const r = Math.max(16, Math.max(W, H) / 45);
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${(ph.lines || []).map((l) => line(l, false)).join('')}${(ph.jumps || []).map((l) => line(l, true)).join('')}${(ph.outlets || []).map((q) => `<circle cx="${Number(q.x) || 0}" cy="${Number(q.y) || 0}" r="${r}" fill="#FACC15" stroke="#000" stroke-width="${r / 6}"/>`).join('')}</svg>`;
+        const buf = await sharp(src).resize(W, H, { fit: 'fill' }).composite([{ input: Buffer.from(svg) }])
+          .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80, mozjpeg: true }).toBuffer();
+        res.setHeader('Content-Type', 'image/jpeg');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+        return res.status(200).send(buf);
+      } catch { return sendImg(ph.p); }
+    }
     if (/^k:[A-Za-z0-9_-]{1,80}$/.test(im)) {
       const { data: ph } = await db.from('app_state').select('value').eq('key', `lq-img:${id}:${im.slice(2)}`).maybeSingle();
       return sendImg(ph?.value?.src);
@@ -309,7 +337,7 @@ async function handleLightsPresent(req, res) {
     .map((x) => ({ id: x.id, name: x.name, image: x.image ? `/api/app-state?key=lights-item-img&id=${encodeURIComponent(x.id)}` : '' }));
   return res.json({
     q: {
-      client: q.client || '', quoted: q.quoted || '', total: q.total || 0, installDate: q.installDate || '', takedownDate: q.takedownDate || '',
+      client: q.client || '', quoted: q.quoted || '', total: q.total || 0, installDate: q.installDate || '', takedownDate: q.takedownDate || '', homeWord: q.homeWord || '',
       // Which products only — never the counts (clips, bulbs, feet) on a client-facing link.
       materials: Object.fromEntries(Object.keys(mats).map((k) => [k, 1])),
       angles: plan.sides.map((s) => ({ ...s, plain: url(`side:${s.ai}`) })),

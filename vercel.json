@@ -118,7 +118,7 @@
     },
     {
       "path": "/api/cron/agents",
-      "schedule": "0 0 * * *"
+      "schedule": "0 22 * * *"
     }
   ]
 }

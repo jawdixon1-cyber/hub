@@ -3344,6 +3344,31 @@ async function handleLightsQuoteCreate(req, res) {
   return res.status(r.status).json(r.body);
 }
 
+// Their mockups + the picked add-ons' photos, attached to a note on the Jobber quote
+// (Jobber's API can't put pictures on line items; in Jobber's Send screen, tick the note's attachments).
+// Public picture links = the same ones their exact-price page uses (needs the quote's presentToken).
+export async function lqAttachPhotos(quoteId, meta, ba, data, addons) {
+  const tok = meta?.presentToken; if (!tok) return 0;
+  const base = `https://hub.heyjudeslawncare.com/api/app-state?key=lights-present&token=${encodeURIComponent(tok)}&img=`;
+  const urls = [];
+  // Plan photos: every side with lights drawn on it (the ones marked to show, if any are marked).
+  const sides = (data?.angles || []).map((a, i) => ({ i, show: !!a?.show, has: (a?.lines || []).length > 0 })).filter((a) => a.has);
+  const shown = sides.some((a) => a.show) ? sides.filter((a) => a.show) : sides;
+  for (const a of shown.slice(0, 8)) urls.push(base + encodeURIComponent(`plan:${a.i}`));
+  const nPrev = Math.min(6, (data?.previews || []).length);
+  for (let i = 0; i < nPrev; i++) urls.push(base + encodeURIComponent(`prev:${i}`));
+  for (const a of addons || []) {
+    const ph = String((ba?.addons || []).find((x) => String(x.id) === String(a.id))?.photo || '');
+    const k = ph.startsWith('lq-img:') ? ph.split(':').slice(2).join(':') : '';
+    if (k) urls.push(base + encodeURIComponent(`k:${k}`));
+  }
+  if (!urls.length) return 0;
+  const r = await jobberQuery(`mutation($id: EncodedId!, $i: QuoteCreateNoteInput!) { quoteCreateNote(quoteId: $id, input: $i) { userErrors { message } } }`,
+    { id: quoteId, i: { message: 'Their design: plan, mockups + add-on photos', attachments: urls.map((url) => ({ url })) } });
+  if (r?.quoteCreateNote?.userErrors?.length) throw new Error(r.quoteCreateNote.userErrors[0].message);
+  return urls.length;
+}
+
 // Shared by the Present step (owner) and the client's exact-price page (/estimate/<presentToken>, Accept):
 // creates the Jobber quote as a DRAFT once per lights quote; later calls return the one already made.
 export async function createLqJobberQuote(db, id, y, addonIds) {
@@ -3390,7 +3415,8 @@ export async function createLqJobberQuote(db, id, y, addonIds) {
   const q = r?.quoteCreate?.quote;
   if (!q) return res.status(400).json({ error: errs.map((e) => e.message).join('; ') || 'Jobber did not create the quote' });
 
-  const out = { quoteId: q.id, quoteNumber: q.quoteNumber, url: q.jobberWebUri, total: q.amounts?.total, deposit: q.amounts?.depositAmount, years, addons: addons.map((a) => a.id), at: new Date().toISOString() };
+  const photos = await lqAttachPhotos(q.id, meta, baRow?.value, dataRow?.value, addons).catch(() => 0);
+  const out = { quoteId: q.id, quoteNumber: q.quoteNumber, url: q.jobberWebUri, total: q.amounts?.total, deposit: q.amounts?.depositAmount, years, addons: addons.map((a) => a.id), photos, at: new Date().toISOString() };
   await db.from('app_state').upsert({ key: `lq-jq:${id}`, value: out, org_id: metaRow.org_id, updated_at: out.at }, { onConflict: 'key' });
   return res.json(out);
 }

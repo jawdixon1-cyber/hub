@@ -1,4 +1,4 @@
-// Daily scheduled AI Agents (Vercel cron, 00:00 UTC = 7 PM Eastern in winter). Each runs only if switched on.
+// Daily scheduled AI Agents (Vercel cron, 22:00 UTC = 5 PM Eastern in winter). Each runs only if switched on.
 import { AGENTS, isAgentOn, runAgent } from '../../lib/agents.js';
 
 export default async function handler(req, res) {

@@ -272,8 +272,9 @@ function App() {
       if (keys) query = query.in('key', keys);
       if (skip) query = query.not('key', 'in', `(${skip.map((k) => `"${k}"`).join(',')})`);
       // Lights quotes are their own rows (with photos) and load on the Lights page only
+      // range-img: / range-tpl-img: = estimate page photos (~2.4 MB), served by the API only
       // lr: = Lights receipt photos, le-img: = Rough Estimate photos (several MB): each page loads its own only when shown
-      if (!keys) query = query.not('key', 'like', 'lq-%').not('key', 'like', 'lr:%').not('key', 'like', 'le-img:%');
+      if (!keys) query = query.not('key', 'like', 'lq-%').not('key', 'like', 'lr:%').not('key', 'like', 'le-img:%').not('key', 'like', 'range-img:%').not('key', 'like', 'range-tpl-img:%');
       const { data, error } = await query;
       if (error) throw error;
       return data || [];

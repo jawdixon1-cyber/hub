@@ -298,7 +298,7 @@ export default function LightsPresentation({ share = false }) {
               <div className="max-w-5xl mx-auto space-y-4">
                 <p className="text-sm font-extrabold uppercase tracking-[0.3em]" style={{ color: GREEN }}>Designed for your home</p>
                 <h1 className="text-5xl sm:text-7xl font-extrabold tracking-tight leading-[0.95]">
-                  {last ? <>The {last} home,<br />lit up for Christmas.</> : <>Your home,<br />lit up for Christmas.</>}
+                  {last ? <>The {last} {(q?.homeWord || 'home').trim()},<br />lit up for Christmas.</> : <>Your {(q?.homeWord || 'home').trim()},<br />lit up for Christmas.</>}
                 </h1>
                 <div className="flex flex-wrap items-center gap-3 pt-2">
                   {installOn && <span className="rounded-full bg-white/15 backdrop-blur px-4 py-2 text-sm font-bold">📅 Install {installOn}</span>}
@@ -411,54 +411,50 @@ export default function LightsPresentation({ share = false }) {
               </section>
             )}
 
-            {/* Not a commodity: just hung → full service → Hey Jude's */}
-            <section className="space-y-8">
-              <h2 className="text-4xl font-extrabold">Not just lights on a roof.</h2>
-              <div className="grid gap-5 lg:grid-cols-3 items-center">
-                <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-7 opacity-60">
-                  <p className="text-2xl font-extrabold text-white/80">Just hung</p>
-                  <ul className="mt-5 space-y-3 text-lg text-white/70">
-                    <li>✓ Lights up</li>
-                    <li>✕ No plan</li>
-                    <li>✕ Mismatched wire</li>
-                    <li>✕ You fix bulbs</li>
-                    <li>✕ You take it down</li>
-                  </ul>
-                </div>
-                <div className="rounded-2xl border border-white/15 bg-white/[0.04] p-7">
-                  <p className="text-2xl font-extrabold">Full service</p>
-                  <ul className="mt-5 space-y-3 text-lg text-white/85">
-                    <li>✓ Design</li>
-                    <li>✓ Install</li>
-                    <li>✓ Maintain</li>
-                    <li>✓ Take down</li>
-                    <li>✓ Store</li>
-                  </ul>
-                </div>
-                <div className="rounded-3xl border-2 p-7 lg:py-10 shadow-[0_0_60px_rgba(0,223,0,0.18)]" style={{ borderColor: GREEN, background: `${GREEN}12` }}>
-                  <img src="/holiday-logo.png" alt="Hey Jude's" className="h-12 w-auto" />
-                  <p className="mt-2 text-sm font-bold uppercase tracking-[0.15em]" style={{ color: GREEN }}>Full service, plus</p>
-                  <ul className="mt-5 space-y-3 text-lg font-semibold">
-                    <li>
-                      📐 Professionally planned
-                      <span className="block text-sm font-normal text-white/70 mt-0.5 ml-7">Every bulb mapped — you see it before we start</span>
-                    </li>
-                    <li>
-                      🎯 Color-matched wires
-                      <span className="block text-sm font-normal text-white/70 mt-0.5 ml-7">Cleanest look from every angle</span>
-                    </li>
-                    <li>
-                      🗓️ January takedown guarantee
-                      <span className="block text-sm font-normal text-white/70 mt-0.5 ml-7">Down in January or your money back — weather permitting</span>
-                    </li>
-                    {perks.map((x) => (
-                      <li key={x.title}>
-                        {x.title} <span className="ml-1 rounded-full px-2 py-0.5 text-xs font-extrabold text-black align-middle" style={{ background: GREEN }}>FREE</span>
-                        {x.sub && <span className="block text-sm font-normal text-white/70 mt-0.5 ml-7">{x.sub}</span>}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+            {/* What's included: same table as the website's lights page */}
+            <section className="space-y-6">
+              <div className="text-center">
+                <h2 className="text-4xl sm:text-5xl font-extrabold">What’s included.</h2>
+                <p className="text-white/60 mt-2">Not every Christmas light company does the same job. Here’s the difference.</p>
+              </div>
+              <div className="max-w-[820px] mx-auto">
+                <table className="w-full border-separate border-spacing-0 text-[13px] sm:text-[15px]">
+                  <thead>
+                    <tr>
+                      <th className="w-[38%]" />
+                      <th className="w-[20.6%] px-1 py-3 align-bottom font-extrabold text-white/55">Just hung</th>
+                      <th className="w-[20.6%] px-1 py-3 align-bottom font-extrabold">Full service</th>
+                      <th className="w-[20.6%] px-1 py-3 align-bottom rounded-t-2xl border-x-2 border-t-2" style={{ borderColor: GREEN, background: `${GREEN}12` }}>
+                        <img src="/holiday-logo.png" alt="Hey Jude's" className="h-7 sm:h-9 w-auto mx-auto mb-1.5" />
+                        <small className="block text-[10px] tracking-[0.14em] uppercase font-bold" style={{ color: GREEN }}>Full service, plus</small>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[
+                      ['Design', 0, 1], ['Install', 1, 1], ['Maintain', 0, 1], ['Take down', 0, 1], ['Store', 0, 1],
+                      ['Timer set for you', 0, 0], ['Full plan first', 0, 0], ['Color-matched wire', 0, 0], ['$1M insured', '?', '?'],
+                      ['Jan. takedown guaranteed', 0, 0], ['Perfect 5.0★ rating on Google', 0, 0],
+                      ...perks.map((x) => [x.title, 0, 0, true]),
+                    ].map(([label, hung, full, free], i, all) => {
+                      const mark = (v) => v === '?' ? <span className="text-[#ffcf6b] font-black">?</span> : v ? <span className="font-black text-lg" style={{ color: GREEN }}>✓</span> : <span className="text-[#ff5a5a] font-black">✗</span>;
+                      const last = i === all.length - 1;
+                      return (
+                        <tr key={label}>
+                          <th className="text-left font-semibold text-white/85 px-1 py-2.5 border-b border-white/[.07]">
+                            {label}{free && <span className="ml-1.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold text-black align-middle" style={{ background: GREEN }}>FREE</span>}
+                          </th>
+                          <td className="text-center py-2.5 border-b border-white/[.07] opacity-55">{mark(hung)}</td>
+                          <td className="text-center py-2.5 border-b border-white/[.07]">{mark(full)}</td>
+                          <td className={`text-center py-2.5 border-x-2 ${last ? 'border-b-2 rounded-b-2xl' : 'border-b border-b-white/[.07]'}`} style={{ borderLeftColor: GREEN, borderRightColor: GREEN, ...(last ? { borderBottomColor: GREEN } : {}), background: `${GREEN}12` }}>{mark(1)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                <p className="mt-5 mx-auto max-w-[640px] rounded-2xl border border-[#ff5a5a]/35 bg-[#ff5a5a]/[.08] px-4 py-3 text-center text-sm text-[#e7c9c9]">
+                  ⚠️ <b>Before you hire anyone, ask: “Are you insured?”</b> If an uninsured installer gets hurt on your roof, <b>they can hold <u>you</u> liable</b> for their injuries 💸
+                </p>
               </div>
             </section>
 

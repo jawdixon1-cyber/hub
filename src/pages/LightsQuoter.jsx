@@ -320,7 +320,7 @@ export default function LightsQuoter() {
   const baseSaved = useRef('');
   const apply = (d) => {
     baseSaved.current = d.savedAt || '';
-    setDealMeta({ group: d.group || null, kind: d.kind || null, chosenId: d.chosenId || null, scopeName: d.scopeName || '', gift: !!d.gift, planYears: d.planYears || null, feetOverride: d.feetOverride || null, ...(d.createdAt ? { createdAt: d.createdAt } : {}) });
+    setDealMeta({ group: d.group || null, kind: d.kind || null, chosenId: d.chosenId || null, scopeName: d.scopeName || '', homeWord: d.homeWord || '', gift: !!d.gift, planYears: d.planYears || null, feetOverride: d.feetOverride || null, ...(d.createdAt ? { createdAt: d.createdAt } : {}) });
     setClient(d.client || '');
     setClientInfo(d.clientInfo || null);
     setFeet({ ...EMPTY_FEET, ...(d.feet || {}) });
@@ -1000,6 +1000,8 @@ export default function LightsQuoter() {
             {dealMeta.kind && <span className={`px-2 py-0.5 rounded-md font-bold ${dealMeta.kind === 'addon' ? 'bg-sky-500/15 text-sky-400' : 'bg-surface-alt text-secondary'}`}>{dealMeta.kind === 'addon' ? 'Add-on' : dealMeta.scopeName || 'Other scope'}</span>}
             <input value={dealMeta.scopeName || ''} onChange={(e) => setDealMeta((m) => ({ ...m, scopeName: e.target.value }))} placeholder="Name this version (e.g. Front only)"
               className="w-56 rounded-md border border-border-default bg-card px-2 py-1 text-xs text-primary" />
+            <input value={dealMeta.homeWord || ''} onChange={(e) => setDealMeta((m) => ({ ...m, homeWord: e.target.value }))} placeholder="Call it (home)" title="Presentation headline: “The Callahan ___, lit up for Christmas.”"
+              className="w-32 rounded-md border border-border-default bg-card px-2 py-1 text-xs text-primary" />
             <button onClick={newScope} className="px-2.5 py-1 rounded-md border border-border-default font-semibold text-primary hover:bg-surface-alt cursor-pointer">＋ Other scope</button>
             <button onClick={newAddon} className="px-2.5 py-1 rounded-md bg-sky-500/15 font-semibold text-sky-400 hover:bg-sky-500/25 cursor-pointer">＋ Add-on</button>
           </div>

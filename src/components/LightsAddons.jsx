@@ -117,8 +117,10 @@ export default function LightsAddons({ quoteId, onMaterials = null }) {
         return (
           <div key={x.id} className="rounded-xl border border-border-default bg-surface-alt/30 p-3 flex gap-3 flex-wrap sm:flex-nowrap">
             {/* Photo */}
-            <label className={`relative shrink-0 w-full sm:w-40 aspect-[4/3] rounded-lg overflow-hidden border border-border-default bg-card cursor-pointer flex items-center justify-center ${busy === x.id ? 'opacity-50' : ''}`}>
-              {src ? <img src={src} alt="" className="absolute inset-0 w-full h-full object-cover" /> : <span className="text-sm text-muted text-center px-2">{x.photo ? 'Loading…' : '📷 Add photo'}</span>}
+            <label onDragOver={(e) => { e.preventDefault(); e.currentTarget.dataset.over = '1'; }} onDragLeave={(e) => { delete e.currentTarget.dataset.over; }}
+              onDrop={(e) => { e.preventDefault(); delete e.currentTarget.dataset.over; const f = [...(e.dataTransfer.files || [])].find((y) => y.type.startsWith('image/')); if (f) upload(x.id, f); }}
+              className={`relative shrink-0 w-full sm:w-40 aspect-[4/3] rounded-lg overflow-hidden border border-border-default data-[over]:border-2 data-[over]:border-dashed data-[over]:border-green-400 bg-card cursor-pointer flex items-center justify-center ${busy === x.id ? 'opacity-50' : ''}`}>
+              {src ? <img src={src} alt="" className="absolute inset-0 w-full h-full object-cover" /> : <span className="text-sm text-muted text-center px-2">{x.photo ? 'Loading…' : '📷 Add photo or drag one here'}</span>}
               {src && <span className="absolute bottom-1 right-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white">Change</span>}
               <input type="file" accept="image/*" className="hidden" onChange={(e) => { upload(x.id, e.target.files?.[0]); e.target.value = ''; }} />
             </label>
