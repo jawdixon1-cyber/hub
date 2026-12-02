@@ -1906,6 +1906,128 @@ export default async function handler(req, res) {
       return handleLightsCrew(req, res);
     }
     // C9 roofline lead form (no login): /lights-start.
+    // Address autocomplete for the quote form (Google Places, ~0.2s). GET ?key=addr&q=… → suggestions; &id=… → street/city/zip.
+    if (req.query.key === 'addr') {
+      const o = String(req.headers.origin || '');
+      if (/^https:\/\/(www\.)?heyjudeslawncare\.com$|^https:\/\/hub\.heyjudeslawncare\.com$|^http:\/\/localhost(:\d+)?$/.test(o)) { res.setHeader('Access-Control-Allow-Origin', o); res.setHeader('Vary', 'Origin'); }
+      const KEY = process.env.GOOGLE_PLACES_KEY || 'AIzaSyB9NZOyude8C_I92b1OHqa-V09E84Vsuso';
+      const H = { 'Content-Type': 'application/json', 'X-Goog-Api-Key': KEY, Referer: 'https://hub.heyjudeslawncare.com/' };
+      const tok = String(req.query.s || '').slice(0, 64);
+      try {
+        if (req.query.id) {
+          const r = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(String(req.query.id).slice(0, 200))}${tok ? `?sessionToken=${encodeURIComponent(tok)}` : ''}`, { headers: { ...H, 'X-Goog-FieldMask': 'addressComponents' }, signal: AbortSignal.timeout(5000) });
+          const d = await r.json();
+          const c = (t) => (d.addressComponents || []).find((x) => (x.types || []).includes(t));
+          const street = [c('street_number')?.longText, c('route')?.shortText].filter(Boolean).join(' ');
+          return res.json({ street, city: (c('locality') || c('sublocality') || c('administrative_area_level_3'))?.longText || '', zip: c('postal_code')?.longText || '', st: c('administrative_area_level_1')?.shortText || '' });
+        }
+        const q = String(req.query.q || '').slice(0, 120);
+        if (q.length < 3) return res.json({ list: [] });
+        const r = await fetch('https://places.googleapis.com/v1/places:autocomplete', { method: 'POST', headers: H, signal: AbortSignal.timeout(5000),
+          body: JSON.stringify({ input: q, includedRegionCodes: ['us'], includedPrimaryTypes: ['street_address', 'premise', 'subpremise', 'route'], ...(tok ? { sessionToken: tok } : {}),
+            locationBias: { circle: { center: { latitude: 34.92, longitude: -81.03 }, radius: 50000 } } }) });
+        const d = await r.json();
+        const list = (d.suggestions || []).map((x) => x.placePrediction).filter(Boolean).slice(0, 5)
+          .map((p) => ({ id: p.placeId, main: p.structuredFormat?.mainText?.text || p.text?.text || '', sub: (p.structuredFormat?.secondaryText?.text || '').replace(/, USA$/, '') }));
+        return res.json({ list });
+      } catch (e) { return res.json({ list: [], error: e.message }); }
+    }
+    // Our quote form on its own page (hub.heyjudeslawncare.com/get-quote): same widget as the website, faster than Jobber's.
+    if (req.query.key === 'get-quote-page') {
+      const mo = new Date().getMonth(); const pfp = mo >= 8 || mo === 0 ? '/holiday-logo.png' : '/logo.png';
+      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Free Quote · Hey Jude's</title><meta name="description" content="Get a free quote from Hey Jude's in Rock Hill, SC.">
+<link rel="icon" href="/favicon.png"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;900&display=swap" rel="stylesheet">
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(120% 50% at 50% 0%,#1d3a57 0%,#0F2236 60%,#0a1826 100%);font-family:Inter,system-ui,sans-serif;padding:18px 14px 40px}
+.top{max-width:620px;margin:0 auto 14px;display:flex;align-items:center;gap:12px;color:#fff}.top img{width:54px;height:54px;border-radius:50%;background:#0F2236;box-shadow:0 0 0 3px #8BC53F;object-fit:contain;padding:3px}
+.top h1{font-size:20px;font-weight:900;margin:0}.top p{margin:2px 0 0;color:#b8c7d9;font-size:13px}.top a{margin-left:auto;color:#b8c7d9;font-size:13px;text-decoration:none;font-weight:700}
+.card{max-width:620px;margin:0 auto;background:#fff;border-radius:22px;padding:18px;box-shadow:0 16px 50px rgba(0,0,0,.4)}</style></head><body>
+<div class="top"><img src="${pfp}" alt="Hey Jude's"><div><h1>Get a free quote</h1><p>Takes about 30 seconds · (803) 902-7447</p></div><a href="/links">‹ Back</a></div>
+<div class="card"><div id="hj-qf"></div></div>
+<script src="/quote-form.js" defer></script></body></html>`;
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      return res.status(200).send(html);
+    }
+    // Link-in-bio page (hub.heyjudeslawncare.com/links): one link for Instagram + Facebook bios.
+    if (req.query.key === 'links-page') {
+      // Live Google rating + review count (Places API, refreshed at most every 12h, saved in app_state google-rating).
+      const PLACE = 'ChIJ6ULx_zvnsW4R1iEO631OEXA';
+      let g = null;
+      try {
+        const db = getSupabaseAdmin();
+        const { data: gr } = await db.from('app_state').select('value').eq('key', 'google-rating').maybeSingle();
+        g = gr?.value || null;
+        // Same Google key the Hub's maps already use (the page itself is public, so is this key).
+        const PLACES_KEY = process.env.GOOGLE_PLACES_KEY || 'AIzaSyB9NZOyude8C_I92b1OHqa-V09E84Vsuso';
+        if (PLACES_KEY && (!g?.at || Date.now() - new Date(g.at) > 12 * 3600e3)) {
+          const r = await fetch(`https://places.googleapis.com/v1/places/${PLACE}`, { headers: { 'X-Goog-Api-Key': PLACES_KEY, 'X-Goog-FieldMask': 'rating,userRatingCount', Referer: 'https://hub.heyjudeslawncare.com/' }, signal: AbortSignal.timeout(5000) });
+          const d = await r.json();
+          if (r.ok && d.userRatingCount) {
+            g = { rating: d.rating, count: d.userRatingCount, at: new Date().toISOString() };
+            const org = (await db.from('app_state').select('org_id').not('org_id', 'is', null).limit(1).maybeSingle()).data?.org_id;
+            await db.from('app_state').upsert({ key: 'google-rating', value: g, ...(org ? { org_id: org } : {}) }, { onConflict: 'key' });
+          }
+        }
+      } catch { /* show the plain badge */ }
+      const ratingText = g?.count ? `${Number(g.rating || 5).toFixed(1)} · ${g.count} Google reviews` : '5.0 on Google · read reviews';
+      const m = new Date().getMonth(); const lightsSeason = m >= 8 || m === 0; // Sept–Jan: Christmas lights on top
+      const src = 'src=bio';
+      const form = (service) => `/get-quote?heard=${encodeURIComponent('Facebook or Instagram post')}${service ? `&service=${encodeURIComponent(service)}` : ''}`;
+      // Clean line icons (no emoji) in tinted badges.
+      const IC = {
+        tree: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 7 10h3l-4 6h12l-4-6h3z"/><path d="M12 16v5"/></svg>',
+        leaf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.5 19 2c1 2 2 4.2 2 8 0 5.5-4.8 10-10 10Z"/><path d="M2 21c0-3 1.9-5.4 5.1-6"/></svg>',
+        phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z"/></svg>',
+        chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+        arrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
+      };
+      const btn = (href, icon, title, sub, tone, img) => `<a class="b ${tone}" href="${href}" style="--img:url('${img}')"><span class="t"><b>${title}</b></span><span class="a">${IC.arrow}</span></a>`;
+      const lights = btn(`https://heyjudeschristmaslights.com/?${src}`, 'tree', 'Christmas lights', 'How it works, our installs + free mockup', 'red', '/bio-lights.jpg?v=3');
+      const rest = btn(`https://heyjudeslawncare.com/?${src}`, 'leaf', 'Landscaping', 'Beds, mulch, pine needles, plants', 'green', '/bio-land.jpg?v=2');
+      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hey Jude's · Rock Hill, SC</title>
+<meta name="description" content="Free quotes for landscaping and Christmas lights in Rock Hill, SC and surrounding areas.">
+<meta property="og:title" content="Hey Jude's"><meta property="og:description" content="Get a free quote: landscaping and Christmas lights."><meta property="og:image" content="https://hub.heyjudeslawncare.com/logo.png">
+<link rel="icon" href="/favicon.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;800;900&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}body{min-height:100vh;background:#0B1B2B radial-gradient(90% 55% at 50% 0%,#1B3550 0%,rgba(11,27,43,0) 100%);color:#fff;font-family:Inter,system-ui,sans-serif;display:flex;justify-content:center;padding:36px 18px 44px}
+.w{width:100%;max-width:400px;text-align:center}
+.logo{width:128px;height:128px;border-radius:50%;background:#0F2236;box-shadow:0 0 0 3px #8BC53F,0 14px 40px rgba(0,0,0,.45);object-fit:contain;padding:8px}
+h1{font-size:26px;font-weight:900;margin-top:18px;letter-spacing:-.4px}.sub{color:#9fb2c8;font-size:14px;margin-top:4px}
+.stars{display:inline-flex;gap:7px;align-items:center;margin-top:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);padding:7px 14px;border-radius:999px;font-size:13px;font-weight:600;color:#e6edf5;text-decoration:none}.stars span{color:#FFC94A;letter-spacing:1px;font-size:12px}
+.stack{display:flex;flex-direction:column;gap:12px;margin-top:26px}
+.cta{position:relative;overflow:hidden;display:block;padding:19px;border-radius:18px;background:linear-gradient(135deg,#9BD54A,#7CB82F);color:#0B1B2B;font-weight:900;font-size:18px;text-decoration:none;box-shadow:0 10px 28px rgba(139,197,63,.28);transition:transform .15s}.cta:hover{transform:translateY(-2px)}.cta small{display:block;font-weight:600;font-size:12px;opacity:.7;margin-top:2px}
+.cta::after{content:"";position:absolute;top:0;left:-60%;width:40%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.55),transparent);transform:skewX(-20deg);animation:sh 3.2s ease-in-out infinite}@keyframes sh{0%,55%{left:-60%}100%{left:130%}}
+.bulbs{display:flex;justify-content:center;gap:16px;height:22px;margin:-8px 0 10px;position:relative}.bulbs::before{content:"";position:absolute;left:8%;right:8%;top:4px;height:10px;border-bottom:2px solid #2b3b2b;border-radius:0 0 50% 50%}
+.bulbs i{width:9px;height:13px;border-radius:50% 50% 45% 45%;margin-top:9px;animation:tw 1.6s ease-in-out infinite;box-shadow:0 0 10px currentColor;background:currentColor}
+.bulbs i:nth-child(4n+1){color:#ff4d5e}.bulbs i:nth-child(4n+2){color:#ffd166;animation-delay:.4s}.bulbs i:nth-child(4n+3){color:#4dd47f;animation-delay:.8s}.bulbs i:nth-child(4n){color:#5aa9ff;animation-delay:1.2s}
+@keyframes tw{0%,100%{opacity:1;filter:brightness(1.2)}50%{opacity:.35;filter:brightness(.7)}}
+.w>*{animation:up .6s both}.w>*:nth-child(2){animation-delay:.05s}.w>*:nth-child(3){animation-delay:.1s}.w>*:nth-child(4){animation-delay:.15s}.w>*:nth-child(5){animation-delay:.2s}.w>*:nth-child(6){animation-delay:.25s}@keyframes up{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.b{position:relative;overflow:hidden;display:flex;align-items:flex-end;gap:12px;text-align:left;min-height:118px;padding:16px;border-radius:20px;border:1px solid rgba(255,255,255,.14);color:#fff;text-decoration:none;isolation:isolate;box-shadow:0 12px 30px rgba(0,0,0,.35);transition:transform .25s,box-shadow .25s}
+.b::before{content:"";position:absolute;inset:0;z-index:-2;background:var(--img) center/cover;transform:scale(1.02);transition:transform .6s}.b::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(8,20,32,.05) 0%,rgba(8,20,32,.78) 100%)}
+.b:hover{transform:translateY(-3px);box-shadow:0 18px 40px rgba(0,0,0,.45)}.b:hover::before{transform:scale(1.08)}
+.b.red::before{background-position:center 47%}.b.green::before{background-position:center 55%}.b.red{box-shadow:0 12px 34px rgba(224,64,80,.25)}.b.green{box-shadow:0 12px 34px rgba(139,197,63,.2)}
+.i{flex:none;width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}.i svg{width:20px;height:20px}
+.i.red{background:rgba(179,18,31,.75);color:#fff}.i.green{background:rgba(110,168,40,.8);color:#fff}
+.t{flex:1;min-width:0}.t b{display:block;font-size:21px;font-weight:900;letter-spacing:-.3px;text-shadow:0 2px 12px rgba(0,0,0,.5)}.t small{display:block;color:#9fb2c8;font-size:13px;margin-top:2px}
+.a{flex:none;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.18);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#fff;display:flex;align-items:center;justify-content:center;transition:transform .25s}.b:hover .a{transform:translateX(3px)}.a svg{width:18px;height:18px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.row a{display:flex;align-items:center;justify-content:center;gap:8px;padding:13px;border-radius:14px;border:1px solid rgba(255,255,255,.12);color:#e6edf5;text-decoration:none;font-weight:700;font-size:14.5px;transition:background .15s}.row a:hover{background:rgba(255,255,255,.06)}.row svg{width:17px;height:17px;color:#9fd65a}
+.foot{color:#6f86a0;font-size:12.5px;margin-top:28px}.foot a{color:#9fb2c8;text-decoration:none;font-weight:600}
+</style></head><body><div class="w">
+<img class="logo" src="${lightsSeason ? '/holiday-logo.png' : '/logo.png'}" alt="Hey Jude's">
+<h1>Hey Jude's</h1>
+<a class="stars" href="https://search.google.com/local/reviews?placeid=ChIJ6ULx_zvnsW4R1iEO631OEXA"><span>★★★★★</span> ${ratingText}</a>
+<div class="stack">
+<a class="cta" href="${form('')}">Get my FREE quote<small>Form takes about 30 seconds</small></a>
+${lightsSeason ? lights + rest : rest + lights}
+<div class="row"><a href="tel:+18039027447">${IC.phone} Call</a><a href="sms:+18039027447">${IC.chat} Text</a></div>
+</div>
+</div></body></html>`;
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      return res.status(200).send(html);
+    }
     if (req.query.key === 'lights-form') {
       return handleLightsForm(req, res);
     }

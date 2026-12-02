@@ -16,6 +16,7 @@
   var q = new URLSearchParams(location.search);
   var preService = q.get('service') || (q.get('plan') ? 'Lawn mowing' : '');
   var plan = q.get('plan') || '';
+  var preHeard = q.get('heard') || '';
 
   var F = '-apple-system,BlinkMacSystemFont,Inter,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
   // Sized to match Jobber's request form (their look), but our own fast form. !important beats the site theme.
@@ -71,10 +72,9 @@
     '<div class="row3"><input name="city" autocomplete="address-level2" placeholder="City" value="Rock Hill" required><input name="zip" inputmode="numeric" autocomplete="postal-code" placeholder="ZIP"></div></div>' +
     // Step 4: photos + how they heard
     '<div class="step" data-n="3" hidden><h2>Service details</h2><p class="sub">Photos are optional, but they help us quote faster.</p>' +
-    '<div class="drop" tabindex="0">📷 Tap to add photos, or drag them here<input type="file" accept="image/*" multiple hidden></div><div class="thumbs"></div>' +
-    '<label>How did you hear about us? <small>(optional)</small></label><select name="heard"><option value="">Choose an option</option>' +
-    HEARD.map(function (o) { return '<option>' + o[0] + '</option>'; }).join('') + '</select>' +
-    '<input name="heardMore" hidden style="margin-top:8px"></div>' +
+    '<div class="drop" tabindex="0">Tap to add photos, or drag them here<input type="file" accept="image/*" multiple hidden></div><div class="thumbs"></div>' +
+    '<p class="lbl">How did you hear about us? <span class="req">Required</span></p><input name="heard" placeholder="e.g. Instagram, Google, a neighbor…" required>' +
+    '<input name="heardMore" hidden></div>' +
     '<input class="hp" name="hp" tabindex="-1" autocomplete="off">' +
     '<p class="err" hidden></p>' +
     '<div class="nav"><button class="back" type="button" hidden>Back</button><button class="go" type="submit">Next</button></div>' +
@@ -112,40 +112,39 @@
   drop.ondragleave = function () { drop.classList.remove('over'); };
   drop.ondrop = function (e) { e.preventDefault(); drop.classList.remove('over'); add(e.dataTransfer.files); };
 
-  // Address suggestions as they type (free OpenStreetMap search, biased to Rock Hill). Keeps their house number.
+  // Address suggestions as they type (Google, through the Hub: fast + exact). Fills street, city and ZIP.
   (function () {
     var inp = f.elements.street, box = f.querySelector('.sug'), t = null, list = [], seq = 0;
-    var ST = { 'South Carolina': 'SC', 'North Carolina': 'NC' };
+    var BASE = API.replace('key=quote-form', 'key=addr');
+    var sess = Math.random().toString(36).slice(2) + Date.now().toString(36);
     function close() { box.hidden = true; box.innerHTML = ''; list = []; }
+    function esc(x) { return String(x || '').replace(/[<>&"]/g, ''); }
     function pick(x) {
-      inp.value = x.street; if (x.city) f.elements.city.value = x.city; if (x.zip) f.elements.zip.value = x.zip; close();
+      inp.value = x.main; close();
+      fetch(BASE + '&id=' + encodeURIComponent(x.id) + '&s=' + sess).then(function (r) { return r.json(); }).then(function (d) {
+        if (d.street) inp.value = d.street; if (d.city) f.elements.city.value = d.city; if (d.zip) f.elements.zip.value = d.zip;
+        sess = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      }).catch(function () {});
     }
     inp.addEventListener('input', function () {
       clearTimeout(t); var qv = inp.value.trim();
-      if (qv.length < 4) { close(); return; }
+      if (qv.length < 3) { close(); return; }
       t = setTimeout(function () {
-        var my = ++seq, num = (qv.match(/^\d+[a-z]?\b/i) || [''])[0];
-        fetch('https://photon.komoot.io/api/?limit=6&lang=en&lat=34.92&lon=-81.03&q=' + encodeURIComponent(qv + ' SC'))
-          .then(function (r) { return r.json(); }).then(function (j) {
-            if (my !== seq) return;
-            var seen = {};
-            list = (j.features || []).map(function (ft) { var p = ft.properties || {}; var st = p.street || (p.osm_key === 'highway' ? p.name : ''); if (!st || !/^(South|North) Carolina$/.test(p.state || '')) return null;
-              var n = p.housenumber || num; return { street: (n ? n + ' ' : '') + st, city: p.city || p.district || p.county || '', zip: p.postcode || '', st: ST[p.state] || '' }; })
-              .filter(function (x) { if (!x) return false; var k = x.street + x.city; if (seen[k]) return false; seen[k] = 1; return true; }).slice(0, 5);
-            if (!list.length) { close(); return; }
-            box.innerHTML = list.map(function (x, i) { return '<div data-i="' + i + '">' + x.street.replace(/[<>&]/g, '') + '<small>' + [x.city, x.st, x.zip].filter(Boolean).join(', ').replace(/[<>&]/g, '') + '</small></div>'; }).join('');
-            box.hidden = false;
-            box.querySelectorAll('div').forEach(function (d) { d.onmousedown = function (e) { e.preventDefault(); pick(list[+d.dataset.i]); }; });
-          }).catch(close);
-      }, 250);
+        var my = ++seq;
+        fetch(BASE + '&q=' + encodeURIComponent(qv) + '&s=' + sess).then(function (r) { return r.json(); }).then(function (j) {
+          if (my !== seq) return;
+          list = j.list || [];
+          if (!list.length) { close(); return; }
+          box.innerHTML = list.map(function (x, i) { return '<div data-i="' + i + '">' + esc(x.main) + '<small>' + esc(x.sub) + '</small></div>'; }).join('');
+          box.hidden = false;
+          box.querySelectorAll('div').forEach(function (d) { d.onmousedown = function (e) { e.preventDefault(); pick(list[+d.dataset.i]); }; });
+        }).catch(close);
+      }, 120);
     });
     inp.addEventListener('blur', function () { setTimeout(close, 150); });
   })();
   // "How did you hear" → show a follow-up box when that choice has one.
-  f.elements.heard.onchange = function () {
-    var h = HEARD.filter(function (o) { return o[0] === f.elements.heard.value; })[0], more = f.elements.heardMore;
-    more.hidden = !(h && h[1]); more.placeholder = h ? h[1] : ''; more.value = '';
-  };
+  // (bio link passes ?heard=…; we keep it as the lead's source but let them type their own answer)
   f.elements.phone.addEventListener('input', function () {
     var d = this.value.replace(/\D/g, '').replace(/^1(?=\d{10})/, '').slice(0, 10);
     this.value = d.length > 6 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : d.length > 3 ? '(' + d.slice(0, 3) + ') ' + d.slice(3) : d.length ? '(' + d : '';
@@ -156,31 +155,46 @@
     steps.forEach(function (x, i) { x.hidden = i !== n; });
     bars.forEach(function (x, i) { x.classList.toggle('on', i <= n); });
     backBtn.hidden = n === 0; goBtn.textContent = n === steps.length - 1 ? 'Submit' : 'Next';
+    if (typeof gate === 'function') setTimeout(gate, 0);
     var top = mount.getBoundingClientRect().top; if (top < 0) window.scrollBy({ top: top - 120, behavior: 'smooth' });
     var first = steps[n].querySelector('input:not([type=checkbox]):not([hidden])'); if (first && n > 0 && window.innerWidth > 700) first.focus();
   }
   backBtn.onclick = function () { show(Math.max(0, step - 1)); };
   show(0);
-  f.onsubmit = function (e) {
-    e.preventDefault(); errEl.hidden = true;
+  // What each step still needs. Next stays greyed out until it's all filled in.
+  function missing() {
     var v = function (n) { return (f.elements[n].value || '').trim(); };
-    var checks = [
+    return [
       !v('first') || !v('last') ? 'Add your first and last name.' : v('phone').replace(/\D/g, '').length < 10 ? 'Add a 10-digit phone number.' : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('email')) ? 'Add your email.' : '',
       v('need').length < 3 ? 'Tell us what you need done.' : '',
       !v('street') || !v('city') ? 'Add your address.' : '',
-      '',
+      v('heard').length < 2 ? 'Tell us how you heard about us.' : '',
     ];
-    if (checks[step]) { errEl.textContent = checks[step]; errEl.hidden = false; return; }
+  }
+  // Looks greyed out, but still clickable so tapping it says exactly what's missing.
+  function gate() { var m = missing()[step]; goBtn.title = m || ''; goBtn.style.opacity = m ? '.45' : ''; if (!m) errEl.hidden = true; }
+  f.addEventListener('input', gate); f.addEventListener('change', gate); f.addEventListener('click', function () { setTimeout(gate, 0); });
+  f.onsubmit = function (e) {
+    e.preventDefault(); errEl.hidden = true;
+    var v = function (n) { return (f.elements[n].value || '').trim(); };
+    var checks = missing();
+    if (checks[step]) {
+      errEl.textContent = checks[step]; errEl.hidden = false;
+      // Jump to the first empty required box in this step.
+      var bad = [].slice.call(steps[step].querySelectorAll('input[required],textarea[required]')).filter(function (x) { return !x.hidden && !(x.value || '').trim(); })[0];
+      if (bad) { bad.focus(); bad.style.borderColor = '#c0262d'; bad.addEventListener('input', function () { bad.style.borderColor = ''; }, { once: true }); }
+      return;
+    }
     if (step < steps.length - 1) { show(step + 1); return; }
     var btn = goBtn; btn.disabled = true; btn.textContent = 'Sending…';
     fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
       first: v('first'), last: v('last'), company: v('company'), phone: v('phone'), email: v('email'), street: v('street'), unit: v('unit'), city: v('city'), zip: v('zip'),
       smsMarketing: f.elements.smsMkt.checked, emailMarketing: f.elements.emailMkt.checked,
-      need: v('need'), plan: plan, heard: v('heard') + (v('heardMore') ? ' (' + v('heardMore') + ')' : ''), hp: v('hp'), photos: photos,
+      need: v('need'), plan: plan, heard: v('heard') + (preHeard && preHeard.toLowerCase() !== v('heard').toLowerCase() ? ' [via ' + preHeard + ']' : ''), hp: v('hp'), photos: photos,
     }) }).then(function (r) { return r.json().then(function (d) { if (!r.ok || d.error) throw new Error(d.error || 'Could not send'); return d; }); })
       .then(function () {
         try { if (window.fbq) window.fbq('track', 'Lead'); if (window.gtag) window.gtag('event', 'generate_lead'); } catch (x) { /* analytics optional */ }
-        mount.innerHTML = '<div class="hjqf"><div class="done"><div class="big">🌱</div><h2>Got it, ' + v('first').replace(/[<>&"]/g, '') + '!</h2><p class="sub">Your request is in. We’ll text you at the number you gave us to set up next steps.</p><p class="sub">Need us sooner? Call or text <a href="tel:+18039027447" style="color:#0F2236;font-weight:800">(803) 902-7447</a>.</p></div></div>';
+        mount.innerHTML = '<div class="hjqf"><div class="done"><h2>Got it, ' + v('first').replace(/[<>&"]/g, '') + '!</h2><p class="sub">Your request is in. We’ll reach out to <b>' + v('phone').replace(/[<>&"]/g, '') + '</b> shortly to set up next steps.</p><p class="sub">Need us sooner? Call or text <a href="tel:+18039027447" style="color:#0F2236;font-weight:800">(803) 902-7447</a>.</p></div></div>';
       })
       .catch(function (x) { errEl.textContent = (x && x.message) || 'Could not send. Please call or text (803) 902-7447.'; errEl.hidden = false; btn.disabled = false; btn.textContent = 'Submit'; });
   };

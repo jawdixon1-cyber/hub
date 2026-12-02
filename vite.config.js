@@ -75,6 +75,8 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:3001',
       '/lights-start': { target: 'http://localhost:3001', rewrite: () => '/api/app-state?key=lights-form' },
+      '/links': { target: 'http://localhost:3001', rewrite: () => '/api/app-state?key=links-page' },
+      '/get-quote': { target: 'http://localhost:3001', rewrite: () => '/api/app-state?key=get-quote-page' },
       '/rough-light-estimate': { target: 'http://localhost:3001', rewrite: () => '/api/app-state?key=lights-form' },
       '/rough-estimate-form': { target: 'http://localhost:3001', rewrite: () => '/api/app-state?key=lights-form' },
       // client estimate page is served by the API (live /lights/ page + their house)

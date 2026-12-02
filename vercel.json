@@ -29,6 +29,18 @@
       "destination": "/api/app-state?key=estimate-page&token=:token"
     },
     {
+      "source": "/qf-photo/:id/:n.jpg",
+      "destination": "/api/app-state?key=quote-img&id=:id&n=:n"
+    },
+    {
+      "source": "/get-quote",
+      "destination": "/api/app-state?key=get-quote-page"
+    },
+    {
+      "source": "/links",
+      "destination": "/api/app-state?key=links-page"
+    },
+    {
       "source": "/lights-start",
       "destination": "/api/app-state?key=lights-form"
     },
