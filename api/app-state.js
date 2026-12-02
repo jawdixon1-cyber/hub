@@ -2013,6 +2013,7 @@ h1{font-size:26px;font-weight:900;margin-top:18px;letter-spacing:-.4px}.sub{colo
 .t{flex:1;min-width:0}.t b{display:block;font-size:21px;font-weight:900;letter-spacing:-.3px;text-shadow:0 2px 12px rgba(0,0,0,.5)}.t small{display:block;color:#9fb2c8;font-size:13px;margin-top:2px}
 .a{flex:none;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.18);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#fff;display:flex;align-items:center;justify-content:center;transition:transform .25s}.b:hover .a{transform:translateX(3px)}.a svg{width:18px;height:18px}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.row a{display:flex;align-items:center;justify-content:center;gap:8px;padding:13px;border-radius:14px;border:1px solid rgba(255,255,255,.12);color:#e6edf5;text-decoration:none;font-weight:700;font-size:14.5px;transition:background .15s}.row a:hover{background:rgba(255,255,255,.06)}.row svg{width:17px;height:17px;color:#9fd65a}
+.site{display:inline-block;margin-top:22px;color:#9fb2c8;font-size:14px;font-weight:600;text-decoration:none;border-bottom:1px solid rgba(159,178,200,.35);padding-bottom:2px}.site:hover{color:#fff}
 .foot{color:#6f86a0;font-size:12.5px;margin-top:28px}.foot a{color:#9fb2c8;text-decoration:none;font-weight:600}
 </style></head><body><div class="w">
 <img class="logo" src="${lightsSeason ? '/holiday-logo.png' : '/logo.png'}" alt="Hey Jude's">
@@ -2023,6 +2024,7 @@ h1{font-size:26px;font-weight:900;margin-top:18px;letter-spacing:-.4px}.sub{colo
 ${lightsSeason ? lights + rest : rest + lights}
 <div class="row"><a href="tel:+18039027447">${IC.phone} Call</a><a href="sms:+18039027447">${IC.chat} Text</a></div>
 </div>
+<a class="site" href="https://heyjudeslawncare.com/?${src}">See our website →</a>
 </div></body></html>`;
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=300');
