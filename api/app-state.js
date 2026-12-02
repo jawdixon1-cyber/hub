@@ -1960,15 +1960,20 @@ export default async function handler(req, res) {
       try {
         if (req.method === 'POST' && req.body?.action === 'create') return res.json({ post: await S.createPost(req.body) });
         if (req.method === 'POST' && req.body?.action === 'cancel') await S.cancelPost(String(req.body.id || ''));
-        if (req.method === 'GET' && req.query.past) return res.json({ videos: await S.pastVideos() });
+        // Analytics: the saved snapshot right away (?past=1), or fresh numbers (?past=fresh, ~3s).
+        if (req.method === 'GET' && req.query.past) {
+          const snap = req.query.past === 'fresh' ? null : await S.cachedVideos();
+          const v = snap || await S.refreshVideos();
+          return res.json({ videos: v.videos, at: v.at });
+        }
         // Claude looks at past videos (captions, numbers, thumbnails of the best + worst) and says what's working.
         if (req.method === 'POST' && req.body?.action === 'analyze') {
-          const vids = (await S.pastVideos()).filter((v) => v.views != null || v.likes != null);
+          const vids = ((await S.cachedVideos())?.videos || await S.pastVideos()).filter((v) => v.views != null || v.likes != null);
           if (!vids.length) return res.status(400).json({ error: 'No past videos with numbers yet.' });
           const score = (v) => v.views ?? (v.likes || 0) * 20;
           const ranked = [...vids].sort((a, b) => score(b) - score(a));
           const pics = [...ranked.slice(0, 5), ...ranked.slice(-4)].filter((v, i, a) => v.thumb && a.indexOf(v) === i);
-          const table = ranked.map((v, i) => `#${i + 1} ${v.platform} ${v.kind} ${String(v.date).slice(0, 10)} · views ${v.views ?? '?'} · reach ${v.reach ?? '?'} · likes ${v.likes ?? '?'} · comments ${v.comments ?? '?'} · shares ${v.shares ?? '?'} · saves ${v.saves ?? '?'} · avg watch ${v.avgWatch ?? '?'}s${v.length ? ` of ${v.length}s` : ''}\nCaption: ${String(v.caption).replace(/\s+/g, ' ').slice(0, 300) || '(none)'}`).join('\n\n');
+          const table = ranked.map((v, i) => `#${i + 1} ${v.platform} ${v.kind} ${String(v.date).slice(0, 10)} · views ${v.views ?? '?'} · reach ${v.reach ?? '?'} · likes ${v.likes ?? '?'} · comments ${v.comments ?? '?'} · shares ${v.shares ?? '?'} · saves ${v.saves ?? '?'} · avg watch ${v.avgWatch ?? '?'}s${v.length ? ` of ${v.length}s` : ''}${v.hold3 != null ? ` · ${v.hold3}% watched past halfway (retention)` : ''}\nCaption: ${String(v.caption).replace(/\s+/g, ' ').slice(0, 300) || '(none)'}`).join('\n\n');
           const { default: Anthropic } = await import('@anthropic-ai/sdk');
           const SCHEMA = { type: 'object', additionalProperties: false, required: ['summary', 'working', 'not_working', 'next_videos'], properties: {
             summary: { type: 'string' }, working: { type: 'array', items: { type: 'string' } }, not_working: { type: 'array', items: { type: 'string' } },

@@ -131,7 +131,7 @@ export default function SocialMedia() {
             icon={<Avatar a={a} />} n={social.posts.filter((p) => p.status === 'scheduled' && p.targets.some((t) => t.accountId === a.id)).length} />
         ))}
         {[['youtube', 'YouTube'], ['tiktok', 'TikTok']].map(([k, n]) => (
-          <ChannelBtn key={k} disabled name={n} sub="Connect soon" icon={<span className="h-8 w-8 rounded-full bg-surface-alt flex items-center justify-center text-sm opacity-60">{PLAT_ICON[k]}</span>} />
+          <ChannelBtn key={k} disabled name={n} sub="Connect soon" icon={<span className="h-8 w-8 rounded-full bg-surface-alt flex items-center justify-center opacity-70"><Logo p={k} size={18} /></span>} />
         ))}
         {social.error && <p className="hidden md:block px-2 text-[11px] text-amber-400">{social.error}</p>}
       </aside>
@@ -163,7 +163,7 @@ export default function SocialMedia() {
               </div>
             </div>
           )}
-          {tab === 'results' && <ResultsTab social={social} />}
+          {tab === 'results' && <ResultsTab social={social} channel={channel} />}
         </div>
       </main>
 
@@ -177,7 +177,7 @@ function Avatar({ a, size = 8 }) {
   return (
     <span className={`relative shrink-0 h-${size} w-${size}`}>
       {a.pic ? <img src={a.pic} alt="" className={`h-${size} w-${size} rounded-full object-cover ring-2 ${ring}`} /> : <span className={`h-${size} w-${size} rounded-full bg-surface-alt ring-2 ${ring} flex items-center justify-center text-xs font-black`}>{(a.name || '?').replace('@', '')[0]?.toUpperCase()}</span>}
-      <span className="absolute -bottom-1 -right-1 text-[10px]">{PLAT_ICON[a.platform]}</span>
+      <span className="absolute -bottom-1 -right-1"><Logo p={a.platform} size={size >= 7 ? 14 : 11} /></span>
     </span>
   );
 }
@@ -337,7 +337,7 @@ function ComposerModal({ idea, patch, remove, social, postIt, onClose }) {
     } catch (e) { setErr(e.message); }
     setBusy('');
   };
-  const NETS = [['all', 'All'], ['instagram', '📸 Instagram'], ['facebook', '📘 Facebook'], ['tiktok', '🎵 TikTok'], ['youtube', '▶️ YouTube']];
+  const NETS = [['all', 'All'], ['instagram', <><Logo p="instagram" /> Instagram</>], ['facebook', <><Logo p="facebook" /> Facebook</>], ['tiktok', <><Logo p="tiktok" /> TikTok</>], ['youtube', <><Logo p="youtube" /> YouTube</>]];
   const ready = idea.video?.url && chosen.length;
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-stretch sm:items-center justify-center sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -445,26 +445,111 @@ function PhonePreview({ idea, account, caption, kind }) {
   );
 }
 
+// Thumbnail that plays the video in a bigger popup while you hover it.
+function HoverVideo({ thumb, src }) {
+  const [pos, setPos] = useState(null); // fixed-position popup so the table can't clip it
+  const enter = (e) => {
+    if (!src) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const h = 370; const top = Math.max(8, Math.min(window.innerHeight - h - 8, r.top + r.height / 2 - h / 2));
+    setPos({ left: r.right + 10, top });
+  };
+  return (
+    <span className="relative shrink-0" onMouseEnter={enter} onMouseLeave={() => setPos(null)}>
+      {thumb ? <img src={thumb} alt="" className="h-12 w-9 rounded object-cover bg-black" /> : <span className="block h-12 w-9 rounded bg-surface-alt" />}
+      {src && <span className="absolute bottom-0.5 right-0.5 text-[8px] text-white drop-shadow">▶</span>}
+      {pos && (
+        <span style={{ position: 'fixed', left: pos.left, top: pos.top }} className="z-50 block w-52 rounded-2xl overflow-hidden shadow-2xl ring-1 ring-black/40 bg-black pointer-events-none">
+          <video src={src} poster={thumb} autoPlay muted loop playsInline className="block w-full aspect-[9/16] object-cover" />
+        </span>
+      )}
+    </span>
+  );
+}
+
 // Analytics (Sprout style): every past video with its numbers + Claude's read on what's working.
-function ResultsTab({ social }) {
+function ResultsTab({ social, channel }) {
   const [vids, setVids] = useState(null); const [err, setErr] = useState('');
-  const [sort, setSort] = useState('views');
+  const [sort, setSort] = useState('date'); // newest first
   const [an, setAn] = useState(null); const [busy, setBusy] = useState(false);
   const call = async (opts = {}) => {
     const { data } = await supabase.auth.getSession();
-    const r = await fetch(`/api/app-state?key=social-post${opts.body ? '' : '&past=1'}`, { method: opts.body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data?.session?.access_token || ''}` }, body: opts.body ? JSON.stringify(opts.body) : undefined });
+    const r = await fetch(`/api/app-state?key=social-post${opts.body ? '' : `&past=${opts.fresh ? 'fresh' : '1'}`}`, { method: opts.body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data?.session?.access_token || ''}` }, body: opts.body ? JSON.stringify(opts.body) : undefined });
     const d = await r.json(); if (!r.ok) throw new Error(d.error || `Error ${r.status}`); return d;
   };
-  useEffect(() => { call().then((d) => setVids(d.videos || [])).catch((e) => { setErr(e.message); setVids([]); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [asOf, setAsOf] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  // Saved numbers show instantly; if they're over 10 min old, fresh ones load in the background.
+  useEffect(() => {
+    call().then((d) => {
+      setVids(d.videos || []); setAsOf(d.at || '');
+      if (!d.at || Date.now() - new Date(d.at) > 10 * 60e3) {
+        setRefreshing(true);
+        call({ fresh: true }).then((f) => { setVids(f.videos || []); setAsOf(f.at || ''); }).catch(() => {}).finally(() => setRefreshing(false));
+      }
+    }).catch((e) => { setErr(e.message); setVids([]); });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const analyze = async () => { setBusy(true); setErr(''); try { setAn((await call({ body: { action: 'analyze' } })).analysis); } catch (e) { setErr(e.message); } setBusy(false); };
-  const list = (vids || []).slice().sort((a, b) => (sort === 'date' ? new Date(b.date) - new Date(a.date) : (b[sort] ?? -1) - (a[sort] ?? -1)));
-  const sum = (k) => (vids || []).reduce((t, v) => t + (v[k] || 0), 0);
-  const COLS = [['views', 'Views'], ['reach', 'Reach'], ['likes', 'Likes'], ['comments', 'Comments'], ['shares', 'Shares'], ['saves', 'Saves'], ['avgWatch', 'Avg watch']];
+  const chName = social.accounts.find((a) => a.id === channel)?.name;
+  // All channels: the same video posted on Instagram + Facebook becomes ONE row with the numbers added together.
+  const sameVideo = (c) => String(c || '').toLowerCase().replace(/#\S+|https?:\S+|[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const combine = (rows) => {
+    const groups = [];
+    for (const v of rows) {
+      const k = sameVideo(v.caption);
+      const g = k && groups.find((x) => x.key === k && !x.parts.some((p) => p.platform === v.platform) && Math.abs(new Date(x.date) - new Date(v.date)) < 3 * 864e5);
+      if (g) g.parts.push(v); else groups.push({ key: k, date: v.date, parts: [v] });
+    }
+    // Second pass: captions often differ (edited on one app). Pair leftovers posted the same day, one IG + one FB.
+    const day = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    const singles = groups.filter((g) => g.parts.length === 1);
+    for (const g of singles) {
+      if (g.parts.length !== 1 || g.merged) continue;
+      const pf = g.parts[0].platform; const d = day(g.date);
+      const mates = singles.filter((x) => x !== g && !x.merged && x.parts.length === 1 && x.parts[0].platform !== pf && day(x.date) === d);
+      const same = singles.filter((x) => x !== g && !x.merged && x.parts.length === 1 && x.parts[0].platform === pf && day(x.date) === d);
+      if (mates.length === 1 && same.length === 0) { g.parts.push(mates[0].parts[0]); mates[0].merged = true; }
+    }
+    return groups.filter((g) => !g.merged).map(({ parts }) => {
+      if (parts.length === 1) return { ...parts[0], platforms: [parts[0].platform] };
+      const sum = (k) => (parts.some((p) => p[k] != null) ? parts.reduce((t, p) => t + (p[k] || 0), 0) : null);
+      const vw = parts.reduce((t, p) => t + (p.views || 0), 0);
+      const ig = parts.find((p) => p.platform === 'instagram'); const fb = parts.find((p) => p.platform === 'facebook');
+      return { ...(ig || parts[0]), platform: 'both', platforms: parts.map((p) => p.platform), id: parts.map((p) => p.id).join('+'),
+        date: parts.map((p) => p.date).sort()[0], caption: (ig || fb).caption,
+        views: sum('views'), reach: sum('reach'), likes: sum('likes'), comments: sum('comments'), shares: sum('shares'), saves: ig?.saves ?? null,
+        avgWatch: vw ? Math.round(parts.reduce((t, p) => t + (p.avgWatch || 0) * (p.views || 0), 0) / vw * 10) / 10 : null, hold3: fb?.hold3 ?? null, src: (ig || fb).src, thumb: (ig || fb).thumb };
+    });
+  };
+  const real = (vids || []).filter((v) => v.caption || (v.views || 0) > 0); // skip unpublished drafts (no caption, 0 views)
+  const mine = chName ? real.filter((v) => v.account === chName) : combine(real);
+  const list = mine.slice().sort((a, b) => (sort === 'date' ? new Date(b.date) - new Date(a.date) : (b[sort] ?? -1) - (a[sort] ?? -1)));
+  const sum = (k) => mine.reduce((t, v) => t + (v[k] || 0), 0);
+  const NA = { facebook: ['saves'], instagram: ['hold3'] };
+  // Green / yellow / red. Counts are compared to YOUR usual on that platform (its median), since a 23-follower
+  // account and a 10k one can't share targets. Watch time has fixed targets (what Reels coaches aim for).
+  const median = (arr) => { const a = arr.filter((x) => x != null).sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : null; };
+  const usual = {};
+  for (const pf of ['instagram', 'facebook', 'both']) {
+    const rows = (pf === 'both' ? mine : vids || []).filter((v) => (pf === 'both' ? true : v.platform === pf) && (v.views || 0) > 0);
+    usual[pf] = Object.fromEntries(['views', 'reach', 'likes', 'comments', 'shares', 'saves'].map((k) => [k, median(rows.map((v) => v[k]))]));
+  }
+  const grade = (v, k) => {
+    const x = v[k]; if (x == null) return '';
+    if (k === 'avgWatch') return x >= 8 ? 'g' : x >= 4 ? 'y' : 'r';
+    if (k === 'hold3') return x >= 60 ? 'g' : x >= 40 ? 'y' : 'r';
+    const u = (chName ? usual[v.platform] : usual.both)?.[k];
+    if (u == null) return '';
+    if (u === 0) return x > 0 ? 'g' : '';
+    return x >= u * 1.3 ? 'g' : x >= u * 0.7 ? 'y' : 'r';
+  };
+  const GC = { g: 'bg-emerald-500/15 text-emerald-400 font-black', y: 'bg-amber-500/10 text-amber-300', r: 'bg-rose-500/10 text-rose-400' }; // numbers that platform never gives out
+  const COLS = [['views', 'Views'], ['reach', 'Reach'], ['likes', 'Likes'], ['comments', 'Comments'], ['shares', 'Shares'], ['saves', 'Saves'], ['avgWatch', 'Avg watch'], ['hold3', 'Watched half']];
   return (
     <div className="p-4 sm:p-6">
       <div className="flex flex-wrap items-center gap-3 mb-4">
         <h1 className="text-xl font-black text-primary">Analytics</h1>
-        <span className="text-sm text-muted">{vids ? `${vids.length} posts across ${social.accounts.length} channels` : 'Loading your past posts…'}</span>
+        <span className="text-sm text-muted">{vids ? (chName ? `${mine.length} posts on ${chName}` : `${mine.length} videos · Instagram + Facebook added together (click a channel to split)`) : 'Loading your past posts…'}{refreshing ? ' · updating…' : asOf ? ` · as of ${new Date(asOf).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` : ''}</span>
         <span className="flex-1" />
         <button onClick={analyze} disabled={busy || !vids?.length} className="inline-flex items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-sm font-black text-black cursor-pointer disabled:opacity-40"><Sparkles size={15} /> {busy ? 'Claude is watching… (~30s)' : 'Analyze with Claude'}</button>
       </div>
@@ -485,6 +570,12 @@ function ResultsTab({ social }) {
           {an.next_videos.map((v) => <p key={v.title} className="text-sm text-primary py-0.5"><b>{v.title}</b>: “{v.hook}” <span className="text-muted">({v.why})</span></p>)}
         </div>
       )}
+      <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-muted">
+        <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-emerald-500/60 mr-1" />Better than your usual</span>
+        <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-amber-500/50 mr-1" />About usual</span>
+        <span><span className="inline-block h-2.5 w-2.5 rounded-sm bg-rose-500/50 mr-1" />Below usual</span>
+        <span className="text-muted/80">· Avg watch: 8s+ great, 4–8s ok · Watched half: 60%+ great, 40–60% ok</span>
+      </div>
       <div className="rounded-2xl border border-card-border overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="text-left text-xs text-muted border-b border-card-border">
@@ -496,14 +587,14 @@ function ResultsTab({ social }) {
             {list.map((v) => (
               <tr key={v.platform + v.id} className="border-b border-card-border/60 hover:bg-surface-alt/50">
                 <td className="p-2"><a href={v.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 min-w-[240px]">
-                  {v.thumb ? <img src={v.thumb} alt="" className="h-12 w-9 rounded object-cover bg-black shrink-0" /> : <span className="h-12 w-9 rounded bg-surface-alt shrink-0" />}
-                  <span className="min-w-0"><span className="block text-[11px] text-muted">{PLAT_ICON[v.platform]} {v.kind}</span><span className="text-primary line-clamp-2">{v.caption || '(no caption)'}</span></span>
+                  <HoverVideo thumb={v.thumb} src={v.src} />
+                  <span className="min-w-0"><span className="block text-[11px] text-muted">{(v.platforms || [v.platform]).map((pf) => <span key={pf} className="mr-0.5">{PLAT_ICON[pf]}</span>)} {v.platforms?.length > 1 ? 'IG + FB combined' : v.kind}</span><span className="text-primary line-clamp-2">{v.caption || '(no caption)'}</span></span>
                 </a></td>
                 <td className="p-2 text-muted whitespace-nowrap">{new Date(v.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' })}</td>
-                {COLS.map(([k]) => <td key={k} className="p-2 text-right text-primary">{v[k] == null ? '—' : k === 'avgWatch' ? `${v[k]}s` : v[k].toLocaleString()}</td>)}
+                {COLS.map(([k]) => <td key={k} className={`p-2 text-right ${GC[grade(v, k)] || 'text-primary'}`}>{v[k] == null ? (NA[v.platform]?.includes(k) ? <span className="text-[11px] text-muted/60" title={`${v.platform === 'facebook' ? 'Facebook' : 'Instagram'} doesn't share this number`}>n/a</span> : '—') : k === 'avgWatch' ? `${v[k]}s` : k === 'hold3' ? `${v[k]}%` : v[k].toLocaleString()}</td>)}
               </tr>
             ))}
-            {vids && !vids.length && <tr><td colSpan={9} className="p-4 text-sm text-muted">No past posts found.</td></tr>}
+            {vids && !vids.length && <tr><td colSpan={10} className="p-4 text-sm text-muted">No past posts found.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -738,7 +829,21 @@ function HooksBox({ idea, patch }) {
   );
 }
 
-const PLAT_ICON = { facebook: '📘', instagram: '📸', youtube: '▶️', tiktok: '🎵' };
+// Real platform logos (small inline SVGs, no extra downloads).
+function Logo({ p, size = 14 }) {
+  const box = { width: size, height: size, display: 'inline-block', verticalAlign: '-2px', flexShrink: 0 };
+  if (p === 'instagram') return (
+    <svg viewBox="0 0 24 24" style={box} aria-label="Instagram"><defs><radialGradient id="igg" cx="30%" cy="107%" r="150%"><stop offset="0" stopColor="#fdf497" /><stop offset=".05" stopColor="#fdf497" /><stop offset=".45" stopColor="#fd5949" /><stop offset=".6" stopColor="#d6249f" /><stop offset=".9" stopColor="#285AEB" /></radialGradient></defs>
+      <rect width="24" height="24" rx="6" fill="url(#igg)" /><rect x="5" y="5" width="14" height="14" rx="4" fill="none" stroke="#fff" strokeWidth="1.8" /><circle cx="12" cy="12" r="3.3" fill="none" stroke="#fff" strokeWidth="1.8" /><circle cx="16.6" cy="7.4" r="1.1" fill="#fff" /></svg>);
+  if (p === 'facebook') return (
+    <svg viewBox="0 0 24 24" style={box} aria-label="Facebook"><circle cx="12" cy="12" r="12" fill="#1877F2" /><path d="M13.4 24v-8.6h2.9l.4-3.4h-3.3V9.9c0-1 .3-1.6 1.7-1.6h1.8V5.2c-.3 0-1.4-.1-2.6-.1-2.6 0-4.3 1.6-4.3 4.4V12H7.1v3.4H10V24z" fill="#fff" /></svg>);
+  if (p === 'youtube') return (
+    <svg viewBox="0 0 24 24" style={box} aria-label="YouTube"><rect y="3.5" width="24" height="17" rx="5" fill="#FF0000" /><path d="M9.7 8.3v7.4l6.4-3.7z" fill="#fff" /></svg>);
+  if (p === 'tiktok') return (
+    <svg viewBox="0 0 24 24" style={box} aria-label="TikTok"><rect width="24" height="24" rx="6" fill="#000" /><path d="M15.6 5c.3 1.6 1.3 2.7 2.9 2.9v2.3c-1.1 0-2.1-.3-2.9-.9v4.6a4.1 4.1 0 1 1-4.1-4.1h.4v2.4a1.7 1.7 0 1 0 1.3 1.7V5z" fill="#fff" /><path d="M15.6 5c.3 1.6 1.3 2.7 2.9 2.9" stroke="#25F4EE" strokeWidth=".6" fill="none" /></svg>);
+  return null;
+}
+const PLAT_ICON = { facebook: <Logo p="facebook" />, instagram: <Logo p="instagram" />, youtube: <Logo p="youtube" />, tiktok: <Logo p="tiktok" /> };
 
 function PostRow({ p, accounts, onCancel }) {
   const when = new Date(p.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
