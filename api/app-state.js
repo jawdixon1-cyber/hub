@@ -1934,9 +1934,139 @@ export default async function handler(req, res) {
         const { data: o } = await db.from('app_state').select('org_id').not('org_id', 'is', null).limit(1).maybeSingle();
         await db.from('app_state').upsert({ key: 'ai-agents', value: v, ...(o?.org_id ? { org_id: o.org_id } : {}) }, { onConflict: 'key' });
       }
+      // Subscription watch: Keep / Cancel / clear on one item.
+      if (req.method === 'POST' && req.body?.bill) {
+        const { data: bw } = await db.from('app_state').select('value').eq('key', 'bills-watch').maybeSingle();
+        const items = { ...(bw?.value?.items || {}) }; const k = String(req.body.bill);
+        if (items[k]) {
+          if (req.body.decision === 'remove') delete items[k];
+          else items[k] = { ...items[k], decision: ['keep', 'cancel', 'canceled'].includes(req.body.decision) ? req.body.decision : '' };
+          await db.from('app_state').update({ value: { ...(bw.value || {}), items } }).eq('key', 'bills-watch');
+        }
+      }
+      const { data: bwRow } = await db.from('app_state').select('value').eq('key', 'bills-watch').maybeSingle();
       const settings = await A.agentSettings(db);
       const { data: lg } = await db.from('app_state').select('value').eq('key', 'ai-agents-log').maybeSingle();
-      return res.json({ agents: A.AGENTS.map(({ run, ...a }) => ({ ...a, scheduled: !!run, on: settings[a.id]?.on ?? a.defaultOn ?? true })), log: Array.isArray(lg?.value) ? lg.value : [] });
+      const { data: sp } = await db.from('app_state').select('value').eq('key', 'speed-report').maybeSingle();
+      return res.json({ agents: A.AGENTS.map(({ run, ...a }) => ({ ...a, scheduled: !!run && !a.manual, runnable: !!run, on: settings[a.id]?.on ?? a.defaultOn ?? true })), log: Array.isArray(lg?.value) ? lg.value : [], bills: bwRow?.value || null, speed: sp?.value || null });
+    }
+    // Social auto-post (owner): GET ?key=social-post → accounts + posts (and finishes anything due)
+    //   POST { action:'create', ideaId, title, videoUrl, captions, targets:[{platform,accountId}], at } | { action:'cancel', id }
+    if (req.query.key === 'social-post') {
+      const tok = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      const { data: who } = tok ? await getSupabaseAdmin().auth.getUser(tok) : { data: null };
+      if (who?.user?.user_metadata?.role !== 'owner') return res.status(401).json({ error: 'Owner only' });
+      const S = await import('../lib/social.js');
+      try {
+        if (req.method === 'POST' && req.body?.action === 'create') return res.json({ post: await S.createPost(req.body) });
+        if (req.method === 'POST' && req.body?.action === 'cancel') await S.cancelPost(String(req.body.id || ''));
+        if (req.method === 'GET' && req.query.past) return res.json({ videos: await S.pastVideos() });
+        // Claude looks at past videos (captions, numbers, thumbnails of the best + worst) and says what's working.
+        if (req.method === 'POST' && req.body?.action === 'analyze') {
+          const vids = (await S.pastVideos()).filter((v) => v.views != null || v.likes != null);
+          if (!vids.length) return res.status(400).json({ error: 'No past videos with numbers yet.' });
+          const score = (v) => v.views ?? (v.likes || 0) * 20;
+          const ranked = [...vids].sort((a, b) => score(b) - score(a));
+          const pics = [...ranked.slice(0, 5), ...ranked.slice(-4)].filter((v, i, a) => v.thumb && a.indexOf(v) === i);
+          const table = ranked.map((v, i) => `#${i + 1} ${v.platform} ${v.kind} ${String(v.date).slice(0, 10)} · views ${v.views ?? '?'} · reach ${v.reach ?? '?'} · likes ${v.likes ?? '?'} · comments ${v.comments ?? '?'} · shares ${v.shares ?? '?'} · saves ${v.saves ?? '?'} · avg watch ${v.avgWatch ?? '?'}s${v.length ? ` of ${v.length}s` : ''}\nCaption: ${String(v.caption).replace(/\s+/g, ' ').slice(0, 300) || '(none)'}`).join('\n\n');
+          const { default: Anthropic } = await import('@anthropic-ai/sdk');
+          const SCHEMA = { type: 'object', additionalProperties: false, required: ['summary', 'working', 'not_working', 'next_videos'], properties: {
+            summary: { type: 'string' }, working: { type: 'array', items: { type: 'string' } }, not_working: { type: 'array', items: { type: 'string' } },
+            next_videos: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['title', 'hook', 'why'], properties: { title: { type: 'string' }, hook: { type: 'string' }, why: { type: 'string' } } } } } };
+          const content = [{ type: 'text', text: `Past social posts for Hey Jude's Lawn Care (Rock Hill SC lawn care + Christmas lights), ranked best to worst:\n\n${table}\n\nThumbnails of the top and bottom videos follow (in rank order).` }];
+          // Meta's image servers block outside fetchers, so download the thumbnails here and send them inline.
+          const imgs = await Promise.all(pics.slice(0, 9).map(async (v) => {
+            try {
+              const r = await fetch(v.thumb, { signal: AbortSignal.timeout(8000) });
+              const type = (r.headers.get('content-type') || 'image/jpeg').split(';')[0];
+              if (!r.ok || !/^image\/(jpeg|png|gif|webp)$/.test(type)) return null;
+              const buf = Buffer.from(await r.arrayBuffer());
+              return buf.length < 4e6 ? { v, type, data: buf.toString('base64') } : null;
+            } catch { return null; }
+          }));
+          for (const x of imgs.filter(Boolean)) content.push({ type: 'text', text: `Thumbnail: #${ranked.indexOf(x.v) + 1} (${x.v.platform}, ${x.v.views ?? '?'} views)` }, { type: 'image', source: { type: 'base64', media_type: x.type, data: x.data } });
+          const r = await new Anthropic().beta.messages.create({
+            model: 'claude-opus-5-5', max_tokens: 4000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+            output_config: { effort: 'high', format: { type: 'json_schema', schema: SCHEMA } },
+            system: 'You are a short-form video coach for a small local service business. Be concrete and plain-spoken (the owner reads at a glance). Compare winners vs losers: topic, first words of the caption (the hook proxy; you cannot hear the audio), thumbnail/first frame, length, watch time, post timing, season. Small sample sizes: say so, don\'t overclaim. working / not_working: 3-6 short bullets each. next_videos: 5 specific video ideas with a hook line, based on what worked. Say "clients", never "customers".',
+            messages: [{ role: 'user', content }],
+          });
+          return res.json({ analysis: JSON.parse(r.content.find((x) => x.type === 'text')?.text || '{}'), count: vids.length });
+        }
+        const [accounts, due] = await Promise.all([
+          S.socialAccounts(!!req.query.fresh).then(S.publicAccounts).catch((e) => ({ error: e.message })),
+          S.processDue().catch(() => null),
+        ]);
+        return res.json({ accounts: Array.isArray(accounts) ? accounts : [], accountsError: accounts.error || '', posts: due?.posts || await S.listPosts() });
+      } catch (e) { return res.status(500).json({ error: e.message }); }
+    }
+    // Social studio (owner): POST ?key=social-ai { action: 'upload-url', name } → signed upload to social-videos
+    //                        { action: 'hooks', title, script, format, notes } → Claude hooks + captions per platform
+    if (req.query.key === 'social-ai' && req.method === 'POST') {
+      const tok = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      const { data: who } = tok ? await getSupabaseAdmin().auth.getUser(tok) : { data: null };
+      if (who?.user?.user_metadata?.role !== 'owner') return res.status(401).json({ error: 'Owner only' });
+      const b = req.body || {};
+      if (b.action === 'upload-url') {
+        const safe = String(b.name || 'video.mp4').replace(/[^\w.-]+/g, '-').slice(-60);
+        const path = `${new Date().toISOString().slice(0, 10)}/${Date.now().toString(36)}-${safe}`;
+        const { data, error } = await getSupabaseAdmin().storage.from('social-videos').createSignedUploadUrl(path);
+        if (error) return res.status(500).json({ error: error.message });
+        const { data: pub } = getSupabaseAdmin().storage.from('social-videos').getPublicUrl(path);
+        return res.json({ path, token: data.token, url: pub.publicUrl });
+      }
+      if (b.action === 'hooks') {
+        const { default: Anthropic } = await import('@anthropic-ai/sdk');
+        const SCHEMA = { type: 'object', additionalProperties: false, required: ['hooks', 'captions'], properties: {
+          hooks: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['text', 'style', 'score', 'why'], properties: {
+            text: { type: 'string' }, style: { type: 'string', enum: ['curiosity', 'result-first', 'pattern-break', 'question', 'local', 'story', 'number'] },
+            score: { type: 'integer' }, why: { type: 'string' } } } },
+          captions: { type: 'object', additionalProperties: false, required: ['instagram', 'facebook', 'tiktok', 'youtube_title', 'youtube'], properties: {
+            instagram: { type: 'string' }, facebook: { type: 'string' }, tiktok: { type: 'string' }, youtube_title: { type: 'string' }, youtube: { type: 'string' } } },
+        } };
+        const r = await new Anthropic().beta.messages.create({
+          model: 'claude-opus-5-5', max_tokens: 3000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+          output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
+          system: `You write short-form video hooks and captions for Hey Jude's Lawn Care (Rock Hill / York County SC: lawn maintenance, leaf cleanups, landscaping, Christmas light installs). Phone (803) 902-7447. Audience: local homeowners scrolling Reels/TikTok/Shorts/Facebook.
+Hooks: the first 1–3 seconds, spoken or on-screen text, max ~12 words, no clickbait lies, no "free", no promises the business can't always keep. Give 5 different styles. score = your honest 1–10 guess of how well it stops the scroll; why = one short sentence.
+Captions: one or two short sentences, plain words, end with the phone number on IG/FB/TikTok; a few local hashtags (#rockhillsc #yorkcountysc …) on IG/TikTok only. YouTube Shorts: a title under 70 chars + a one-line description. Say "clients", never "customers".`,
+          messages: [{ role: 'user', content: `Video idea: ${String(b.title || '').slice(0, 300)}\nFormat: ${b.format || 'video'}\nScript / notes: ${String(b.script || '').slice(0, 2000) || '(none)'}${b.notes ? `\nPast results to learn from: ${String(b.notes).slice(0, 2000)}` : ''}` }],
+        });
+        if (r.stop_reason === 'refusal') return res.status(422).json({ error: 'Claude declined this one.' });
+        return res.json(JSON.parse(r.content.find((x) => x.type === 'text')?.text || '{}'));
+      }
+      return res.status(400).json({ error: 'Unknown action' });
+    }
+    // Speed check: POST ?key=perf-log { load } | { errors } from any logged-in Hub device.
+    if (req.query.key === 'perf-log' && req.method === 'POST') {
+      const tok = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      const { data: who } = tok ? await getSupabaseAdmin().auth.getUser(tok) : { data: null };
+      if (!who?.user) return res.status(401).json({ error: 'Log in' });
+      const db = getSupabaseAdmin();
+      const { data: row } = await db.from('app_state').select('value, org_id').eq('key', 'perf-log').maybeSingle();
+      const v = { loads: [], errors: [], ...(row?.value || {}) };
+      const at = new Date().toISOString();
+      const user = String(who.user.user_metadata?.name || who.user.email || '').split('@')[0].slice(0, 30);
+      const L = req.body?.load;
+      if (L && typeof L === 'object') {
+        const num = (x) => (Number.isFinite(Number(x)) ? Math.round(Number(x)) : null);
+        v.loads = [{ at, user, page: String(L.page || '').slice(0, 80), shown: num(L.shown), data: num(L.data), kb: num(L.kb), phone: !!L.phone, app: !!L.app, net: String(L.net || '').slice(0, 10) }, ...v.loads].slice(0, 300);
+      }
+      if (Array.isArray(req.body?.errors)) {
+        v.errors = [...req.body.errors.slice(0, 5).map((e) => ({ at, user, msg: String(e?.msg || '').slice(0, 300), where: String(e?.where || '').slice(0, 200), page: String(e?.page || '').slice(0, 80) })), ...v.errors].slice(0, 300);
+      }
+      const org = row?.org_id || (await db.from('app_state').select('org_id').not('org_id', 'is', null).limit(1).maybeSingle()).data?.org_id;
+      await db.from('app_state').upsert({ key: 'perf-log', value: v, ...(org ? { org_id: org } : {}) }, { onConflict: 'key' });
+      return res.json({ ok: true });
+    }
+    // Bell log: GET ?key=notif-log → every notification the Hub sent (owner only).
+    if (req.query.key === 'notif-log') {
+      const tok = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      const { data: who } = tok ? await getSupabaseAdmin().auth.getUser(tok) : { data: null };
+      if (who?.user?.user_metadata?.role !== 'owner') return res.status(401).json({ error: 'Owner only' });
+      const { data: nl } = await getSupabaseAdmin().from('app_state').select('value').eq('key', 'notif-log').maybeSingle();
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json({ list: Array.isArray(nl?.value) ? nl.value : [] });
     }
     // Hub push notifications: GET ?key=push-key → public key; POST ?key=push-sub { subscription | test } (owner only).
     if (req.query.key === 'push-key') return res.json({ publicKey: process.env.VAPID_PUBLIC_KEY || '' });

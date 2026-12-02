@@ -20,6 +20,8 @@ export function AppStoreProvider({ cloudData, orgId, children }) {
       return; // Skip first render (store already created with this cloudData)
     }
     if (cloudData && storeRef.current?.hydrateFromCloud) {
+      // Speed check: when the Hub's data finished loading (ms since the page opened).
+      if (typeof window !== 'undefined' && !window.__hubDataMs) window.__hubDataMs = Math.round(performance.now());
       storeRef.current.hydrateFromCloud(cloudData);
     }
   }, [cloudData]);

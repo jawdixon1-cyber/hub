@@ -17,6 +17,8 @@ if (PUBLIC_PAGE.test(window.location.pathname) && 'serviceWorker' in navigator) 
     .finally(() => setTimeout(() => window.location.replace(target), tried ? 0 : 600));
 }
 import './index.css'
+import { startSpeedReport } from './lib/speedReport'
+startSpeedReport()
 import { getTimezone } from './utils/timezone'
 import App from './App.jsx'
 

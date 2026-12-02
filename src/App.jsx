@@ -49,6 +49,7 @@ import {
   HelpCircle,
   Truck,
   Bot,
+  Mail,
 } from 'lucide-react';
 
 import { supabase } from './lib/supabase';
@@ -114,6 +115,7 @@ const EditClientPage = lazy(() => import('./pages/Clients').then(m => ({ default
 const Quotes = lazy(() => import('./pages/Quotes'));
 const PublicQuoteView = lazy(() => import('./pages/PublicQuoteView'));
 const Messages = lazy(() => import('./pages/Messages'));
+const MailPage = lazy(() => import('./pages/Mail'));
 const Requests = lazy(() => import('./pages/Requests'));
 const LeadsStep = lazy(() => import('./components/LeadsStep'));
 const RangeTemplates = lazy(() => import('./pages/RangeTemplates'));
@@ -1161,6 +1163,9 @@ function AppShell() {
             <p className="text-sm font-medium text-muted truncate">Hey Jude's</p>
             <div className="ml-auto flex items-center gap-2">
             <div className="flex items-center gap-1">
+              <button onClick={() => navigate('/mail')} title="Mail (both Gmails)" className="p-1.5 rounded-lg text-muted hover:bg-surface-alt hover:text-primary cursor-pointer">
+                <Mail size={16} />
+              </button>
               <button onClick={() => navigate('/messages')} title="Messages" className="p-1.5 rounded-lg text-muted hover:bg-surface-alt hover:text-primary cursor-pointer">
                 <MessageSquare size={16} />
               </button>
@@ -1178,7 +1183,7 @@ function AppShell() {
             </div>
           </div>
         </div>
-        <div className={location.pathname === '/messages' || location.pathname === '/schedule' ? 'px-4 py-3' : 'px-1 sm:px-6 lg:px-[45px] py-3 sm:py-5'}>
+        <div className={location.pathname === '/mail' || location.pathname === '/social' ? '' : location.pathname === '/messages' || location.pathname === '/schedule' ? 'px-4 py-3' : 'px-1 sm:px-6 lg:px-[45px] py-3 sm:py-5'}>
           <Suspense fallback={
             <div className="flex items-center justify-center py-20">
               <div className="w-8 h-8 border-4 border-brand-light border-t-brand rounded-full animate-spin" />
@@ -1230,6 +1235,7 @@ function AppShell() {
                 <Route path="/quotes-old" element={<Quotes />} />
                 <Route path="/quotes/:quoteNumber" element={<Quotes />} />
                 <Route path="/messages" element={<Messages />} />
+                <Route path="/mail" element={<MailPage />} />
                 <Route path="/leads" element={ownerMode ? <div className="max-w-[1500px] mx-auto space-y-4"><h1 className="text-2xl font-bold text-primary">Requests</h1><RequestsList /></div> : <Navigate to="/" replace />} />
                 <Route path="/range-templates" element={ownerMode ? <RangeTemplates /> : <Navigate to="/" replace />} />
                 <Route path="/work-leads" element={ownerMode ? <div className="max-w-[1500px] mx-auto space-y-4"><div className="flex items-center justify-between gap-2"><h1 className="text-2xl font-bold text-primary">Work new leads</h1><Link to="/range-templates" className="text-sm font-bold text-muted hover:text-primary">Page templates →</Link></div><LeadsStep /><InboxBox /></div> : <Navigate to="/" replace />} />

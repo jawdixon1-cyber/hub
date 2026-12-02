@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bell, BellRing } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useNavigate } from 'react-router-dom';
 
 // Bell in the top bar: turns on Hub push notifications on this device (owner only).
 // iPhone: works when the Hub is opened from the Home Screen icon (Share → Add to Home Screen).
@@ -16,6 +17,24 @@ export default function PushBell() {
   const [on, setOn] = useState(false);
   const [msg, setMsg] = useState('');
   const ref = useRef(null);
+  const navigate = useNavigate();
+  // The log of everything the Hub pinged you about. Unread = newer than the last time you opened the bell (this device).
+  const [log, setLog] = useState([]);
+  const [seen, setSeen] = useState(() => { try { return localStorage.getItem('hub-notif-seen') || ''; } catch { return ''; } });
+  const [all, setAll] = useState(false);
+  useEffect(() => {
+    if (!session?.access_token || !isOwner) return undefined;
+    const load = () => fetch('/api/app-state?key=notif-log', { headers: { Authorization: `Bearer ${session.access_token}` } })
+      .then((r) => r.json()).then((d) => { if (Array.isArray(d.list)) setLog(d.list); }).catch(() => {});
+    load();
+    const t = setInterval(load, 60000);
+    const vis = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', vis);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', vis); };
+  }, [session?.access_token, isOwner]);
+  const unread = log.filter((n) => n.at > seen).length;
+  const markSeen = () => { const now = log[0]?.at || new Date().toISOString(); setSeen(now); try { localStorage.setItem('hub-notif-seen', now); } catch { /* storage blocked */ } };
+  const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 6e4); return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
   const supported = typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   const standalone = typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone);
   const isIOS = typeof navigator !== 'undefined' && /iPhone|iPad/.test(navigator.userAgent);
@@ -64,13 +83,26 @@ export default function PushBell() {
           <button onClick={() => { try { localStorage.setItem('hub-push-later', new Date().toDateString()); } catch { /* storage blocked */ } setMsg(' '); }} className="shrink-0 text-xs text-muted cursor-pointer">Later</button>
         </div>
       )}
-      <button onClick={() => setOpen((o) => !o)} title="Notifications" className="relative p-1.5 rounded-lg text-muted hover:bg-surface-alt hover:text-primary cursor-pointer">
+      <button onClick={() => { setOpen((o) => { if (o) markSeen(); return !o; }); }} title="Notifications" className="relative p-1.5 rounded-lg text-muted hover:bg-surface-alt hover:text-primary cursor-pointer">
         {on ? <BellRing size={16} className="text-emerald-500" /> : <Bell size={16} />}
+        {unread > 0 && <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-[10px] font-bold leading-4 text-white text-center">{unread > 99 ? '99+' : unread}</span>}
       </button>
       {open && (
-        <div className="absolute right-0 top-full mt-2 w-72 rounded-xl border border-border-subtle bg-card shadow-xl p-3 z-50 text-sm">
-          <p className="font-bold text-primary">Notifications</p>
-          <p className="text-xs text-muted mt-1">Get a ping when a client opens their estimate or taps Yes / No.</p>
+        <div className="absolute right-0 top-full mt-2 w-[22rem] max-w-[calc(100vw-1.5rem)] rounded-xl border border-border-subtle bg-card shadow-xl p-3 z-50 text-sm">
+          <div className="flex items-center justify-between"><p className="font-bold text-primary">Notifications</p>{unread > 0 && <button onClick={markSeen} className="text-[11px] text-muted hover:text-primary cursor-pointer">Mark all read</button>}</div>
+          <div className={`mt-2 -mx-1 overflow-y-auto ${all ? 'max-h-[70vh]' : 'max-h-80'}`}>
+            {!log.length && <p className="px-1 py-3 text-xs text-muted">Nothing yet. Every ping the Hub sends you shows up here.</p>}
+            {(all ? log : log.slice(0, 25)).map((n, i) => (
+              <button key={`${n.at}-${i}`} onClick={() => { setOpen(false); markSeen(); if (n.url) navigate(n.url); }}
+                className={`w-full text-left rounded-lg px-2 py-1.5 hover:bg-surface-alt cursor-pointer flex gap-2 ${n.at > seen ? 'bg-sky-500/10' : ''}`}>
+                {n.at > seen && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-sky-500" />}
+                <span className="min-w-0 flex-1"><span className="block text-[13px] font-semibold text-primary">{n.title}</span>{n.body && <span className="block text-xs text-secondary line-clamp-2">{n.body}</span>}</span>
+                <span className="shrink-0 text-[10px] text-muted">{ago(n.at)}</span>
+              </button>
+            ))}
+            {log.length > 25 && !all && <button onClick={() => setAll(true)} className="w-full py-1.5 text-xs font-semibold text-sky-500 cursor-pointer">Show all {log.length}</button>}
+          </div>
+          <p className="text-xs text-muted mt-2 pt-2 border-t border-border-subtle">Phone pings for this device:</p>
           {!supported || (isIOS && !standalone) ? (
             <p className="text-xs text-secondary mt-2">On iPhone: open the Hub from its Home Screen icon (Safari → Share → Add to Home Screen), then tap this bell again.</p>
           ) : (

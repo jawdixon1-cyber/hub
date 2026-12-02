@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import Anthropic from '@anthropic-ai/sdk';
 import { getSupabaseAdmin } from '../lib/supabaseAdmin.js';
-import { personalAccount, isPersonal, imapInbox, imapThread, imapArchive, imapTrash, imapLabels, imapTag, imapSend, imapSearch } from '../lib/gmailImap.js';
+import { personalAccount, isPersonal, imapInbox, imapThread, imapArchive, imapTrash, imapLabels, imapTag, imapSend, imapSearch, imapMakeLabel, imapUnsubInfo, imapArchiveFrom, imapLabelCounts } from '../lib/gmailImap.js';
 
 // Gmail for the Work email step (owner only).
 //   GET  /api/gmail?action=accounts            → connected inboxes
@@ -89,13 +89,16 @@ export async function gmail(db, account, path, opts = {}) {
       ...opts,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(opts.headers || {}) },
     });
-    if (r.status === 429 && attempt < 3) { await new Promise((ok) => setTimeout(ok, 700 * (attempt + 1))); continue; }
     const b = await r.json().catch(() => ({}));
+    const quota = r.status === 429 || (r.status === 403 && /quota|rate ?limit/i.test(b.error?.message || ''));
+    if (quota && attempt < 3) { await new Promise((ok) => setTimeout(ok, 1500 * (attempt + 1))); continue; }
+    if (quota) throw Object.assign(new Error('Gmail says slow down (too many requests this minute). Wait a minute and tap refresh.'), { status: 429 });
     if (!r.ok) throw Object.assign(new Error(b.error?.message || `Gmail error ${r.status}`), { status: r.status === 401 ? 401 : 502 });
     return b;
   }
 }
 
+const META_CACHE = new Map();
 async function pool(items, size, fn) {
   const out = new Array(items.length);
   let i = 0;
@@ -130,6 +133,13 @@ function bodyText(payload) {
   walk(payload);
   return (plain || htmlToText(html)).trim();
 }
+// The email's own HTML (shown in a locked-down frame, like Gmail). Capped so huge emails don't stall.
+function bodyHtml(payload) {
+  let html = '';
+  const walk = (p) => { if (!p || html) return; if (p.mimeType === 'text/html' && p.body?.data) html = b64(p.body.data); (p.parts || []).forEach(walk); };
+  walk(payload);
+  return html.length > 400000 ? '' : html;
+}
 // Drop the quoted earlier emails ("On Mon, X wrote:" and "> " lines) so each message shows only what's new.
 function stripQuoted(text) {
   const cut = text.search(/\n(On .{5,200}wrote:|-{2,}\s*Original Message|From: .+\nSent: )/i);
@@ -140,10 +150,13 @@ function stripQuoted(text) {
 /* ── triage (no AI: Gmail's own categories and headers) ── */
 const NOREPLY = /(no-?reply|do-?not-?reply|notifications?@|mailer-daemon|alerts?@|news(letter)?@|updates?@|info@.*(mail|send)|bounce)/i;
 // Bills, invoices, failed payments, tax forms: never bulk-archived. (Plain receipts and order emails don't count.)
-const MONEY = /\b(invoice|bill(ing)? (is )?(ready|due|available)|your bill|payment (due|failed|declined|reminder|overdue)|past due|overdue|amount due|balance due|statement (is )?(ready|available)|autopay|card (was )?declined|1099|w-?9|tax (form|notice|return)|action required)\b/i;
+const MONEY = /\b(invoice|bill(ing)? (is )?(ready|due|available)|your bill|payment (due|failed|declined|reminder|overdue)|past due|overdue|amount due|balance due|statement (is )?(ready|available)|autopay|card (was )?declined|1099|w-?9|tax (form|notice|return))\b/i;
+// Order confirmations, shipping, deliveries, receipts, refund notices: nothing to reply to.
+const ORDERS = /\b(order\s*#?\s*\d|your order|order (confirmed|confirmation|received|update)|shipment|shipped|has shipped|out for delivery|delivered|tracking|receipt|refund (notification|issued|processed)|payment received|thank you for your (order|purchase|business))/i;
 function bucket(t, me) {
   if (addr(t.lastFrom) === me) return 'waiting';
   if (MONEY.test(`${t.subject} ${t.snippet}`)) return 'money';
+  if (ORDERS.test(t.subject || '')) return 'orders';
   const labels = t.labels;
   if (labels.some((l) => /^CATEGORY_(PROMOTIONS|SOCIAL|UPDATES|FORUMS)$/.test(l))) return 'archive';
   if (t.unsubscribe || NOREPLY.test(addr(t.lastFrom))) return 'archive';
@@ -151,14 +164,14 @@ function bucket(t, me) {
 }
 
 /* ── Jude's own Gmail labels ("1 Jude", "2 Waiting", "3 Returns", "4 Newsletters"): match by word ── */
-const TAGS = [['jude', /\bjude\b/i], ['waiting', /waiting/i], ['returns', /return/i], ['receipts', /^\W*\d*\s*receipts?$/i], ['newsletters', /newsletter/i]];
+const TAGS = [['jude', /\bjude\b|^to ?do$/i], ['waiting', /waiting/i], ['returns', /return/i], ['receipts', /^\W*\d*\s*receipts?$/i], ['newsletters', /newsletter/i]];
 const pickTags = (names) => TAGS.map(([key, re]) => ({ key, name: names.find((n) => re.test(n)) })).filter((x) => x.name);
 const RETURNS = /\breturns?\b|\brma\b|return label|refund/i;
 // Free rule-based suggestion (no AI): which of your labels this email probably belongs in.
 function suggestTag(row, b) {
   if (RETURNS.test(`${row.subject} ${row.snippet}`)) return 'returns';
   if (b === 'waiting') return 'waiting';
-  if (b === 'money') return 'receipts';
+  if (b === 'money' || b === 'orders') return 'receipts';
   if (b === 'archive') return 'newsletters';
   if (b === 'reply') return 'jude';
   return null;
@@ -167,6 +180,130 @@ const withTags = (row, b, tags, has) => {
   const key = suggestTag(row, b);
   return { tags: has, suggest: tags.find((x) => x.key === key)?.name || null };
 };
+
+/* ── Shared tags: one list for both inboxes (app_state mail-tags). Each tag is a real Gmail label in every inbox. ── */
+const TAGS_KEY = 'mail-tags';
+async function oauthAccounts(db) {
+  const { data } = await db.from('app_state').select('key').like('key', `${ACCT}%`);
+  return (data || []).map((r) => r.key.slice(ACCT.length));
+}
+async function sharedTags(db) {
+  const { data } = await db.from('app_state').select('value').eq('key', TAGS_KEY).maybeSingle();
+  if (Array.isArray(data?.value?.tags)) return data.value.tags;
+  // First time: start from the labels you already use (Jude / Waiting / Returns / Receipts / Newsletters).
+  const names = new Set();
+  for (const a of await oauthAccounts(db)) {
+    const { labels = [] } = await gmail(db, a, '/labels').catch(() => ({}));
+    pickTags(labels.filter((l) => l.type === 'user').map((l) => l.name)).forEach((x) => names.add(x.name));
+  }
+  if (personalAccount()) pickTags(await imapLabels().catch(() => [])).forEach((x) => names.add(x.name));
+  return [...names].map((name) => ({ name }));
+}
+// Make sure a label exists in one inbox; returns its Gmail id (API accounts).
+async function ensureLabel(db, account, name) {
+  if (isPersonal(account)) { await imapMakeLabel(name); return name; }
+  const { labels = [] } = await gmail(db, account, '/labels');
+  const hit = labels.find((l) => l.name.toLowerCase() === name.toLowerCase());
+  if (hit) return hit.id;
+  const made = await gmail(db, account, '/labels', { method: 'POST', body: JSON.stringify({ name, labelListVisibility: 'labelShow', messageListVisibility: 'show' }) });
+  return made.id;
+}
+async function handleTags(req, res, db) {
+  if (req.method === 'GET') return res.json({ tags: await sharedTags(db) });
+  const tags = (Array.isArray(req.body?.tags) ? req.body.tags : [])
+    .map((t) => ({ name: String(t?.name || '').trim().slice(0, 40), color: String(t?.color || '').slice(0, 20) }))
+    .filter((t, i, a) => t.name && !/^(inbox|sent|trash|spam|draft|starred|important)$/i.test(t.name) && a.findIndex((x) => x.name.toLowerCase() === t.name.toLowerCase()) === i);
+  const org = (await db.from('app_state').select('org_id').not('org_id', 'is', null).limit(1).maybeSingle()).data?.org_id;
+  await db.from('app_state').upsert({ key: TAGS_KEY, value: { tags, at: new Date().toISOString() }, ...(org ? { org_id: org } : {}) }, { onConflict: 'key' });
+  // Sync: every tag becomes a Gmail label in every inbox.
+  const accts = [...await oauthAccounts(db), ...(personalAccount() ? [personalAccount().user] : [])];
+  const errors = [];
+  for (const a of accts) for (const t of tags) await ensureLabel(db, a, t.name).catch((e) => errors.push(`${a}: ${t.name} (${e.message})`));
+  res.json({ ok: true, tags, synced: accts.length, errors });
+}
+const tagObjs = (names) => {
+  // Map shared tag names onto the suggestion keys (jude / waiting / returns / receipts / newsletters).
+  const picked = pickTags(names);
+  const refunds = names.find((n) => /refund/i.test(n));
+  if (refunds && !picked.some((x) => x.key === 'returns')) picked.push({ key: 'returns', name: refunds });
+  return picked;
+};
+
+/* ── Unsubscribe: one-click when the sender supports it, else hand back the link. Then archive their inbox mail
+   and remember them in app_state mail-removed so the nightly sweeper keeps them out. ── */
+const REMOVED_KEY = 'mail-removed';
+async function handleUnsubscribe(req, res, db) {
+  const account = String(req.body?.account || '').toLowerCase();
+  const id = String(req.body?.id || '');
+  let info;
+  if (isPersonal(account)) info = await imapUnsubInfo(id);
+  else {
+    const t = await gmail(db, account, `/threads/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=List-Unsubscribe&metadataHeaders=List-Unsubscribe-Post`);
+    const msgs = (t.messages || []).filter((m) => addr(header(m, 'From')) !== account);
+    const m = [...msgs].reverse().find((x) => header(x, 'List-Unsubscribe')) || msgs[msgs.length - 1];
+    info = m ? { from: addr(header(m, 'From')), name: nameOf(header(m, 'From')), unsub: header(m, 'List-Unsubscribe'), unsubPost: header(m, 'List-Unsubscribe-Post') } : {};
+  }
+  if (!info?.from) return res.status(404).json({ error: "Couldn't tell who sent it." });
+  const links = [...String(info.unsub || '').matchAll(/<([^>]+)>/g)].map((x) => x[1]);
+  const web = links.find((u) => /^https:\/\//i.test(u));
+  const mailto = links.find((u) => /^mailto:/i.test(u));
+  let method = 'none'; let url = '';
+  if (web && /one-click/i.test(info.unsubPost || '')) {
+    const r = await fetch(web, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click', redirect: 'follow', signal: AbortSignal.timeout(15000) }).catch(() => null);
+    if (r && r.status < 400) method = 'done';
+    else { method = 'link'; url = web; }
+  } else if (web) { method = 'link'; url = web; } else if (mailto) { method = 'mailto'; url = mailto; }
+  // Archive everything from them in this inbox now.
+  let archived = 0;
+  if (isPersonal(account)) archived = await imapArchiveFrom(info.from).catch(() => 0);
+  else {
+    const { messages = [] } = await gmail(db, account, `/messages?maxResults=500&q=${encodeURIComponent(`in:inbox from:${info.from}`)}`);
+    if (messages.length) await gmail(db, account, '/messages/batchModify', { method: 'POST', body: JSON.stringify({ ids: messages.map((x) => x.id), removeLabelIds: ['INBOX'] }) });
+    archived = messages.length;
+  }
+  const { data: row } = await db.from('app_state').select('value').eq('key', REMOVED_KEY).maybeSingle();
+  const list = (Array.isArray(row?.value) ? row.value : []).filter((x) => !(x.from === info.from && x.account === account));
+  list.unshift({ from: info.from, name: info.name, account, method, at: new Date().toISOString() });
+  const org = (await db.from('app_state').select('org_id').not('org_id', 'is', null).limit(1).maybeSingle()).data?.org_id;
+  await db.from('app_state').upsert({ key: REMOVED_KEY, value: list.slice(0, 500), ...(org ? { org_id: org } : {}) }, { onConflict: 'key' });
+  res.json({ ok: true, from: info.from, name: info.name, method, url, archived });
+}
+// Sidebar counts: each shared tag (+ its sub-labels) across both inboxes. { tags: { Newsletters: { n, sub: { 'Alex Hormozi': 43 } } } }
+async function handleTagCounts(req, res, db) {
+  const names = (await sharedTags(db)).map((t) => t.name);
+  const out = Object.fromEntries(names.map((n) => [n, { n: 0, sub: {} }]));
+  const add = (label, count) => {
+    const top = names.find((n) => label.toLowerCase() === n.toLowerCase() || label.toLowerCase().startsWith(`${n.toLowerCase()}/`));
+    if (!top) return;
+    const rest = label.slice(top.length + 1);
+    if (rest) out[top].sub[rest] = (out[top].sub[rest] || 0) + count; else out[top].n += count;
+  };
+  await Promise.all([
+    ...(await oauthAccounts(db)).map(async (a) => {
+      const { labels = [] } = await gmail(db, a, '/labels').catch(() => ({}));
+      const mine = labels.filter((l) => l.type === 'user' && names.some((n) => l.name.toLowerCase() === n.toLowerCase() || l.name.toLowerCase().startsWith(`${n.toLowerCase()}/`)));
+      await pool(mine, 6, async (l) => { const d = await gmail(db, a, `/labels/${l.id}`).catch(() => ({})); add(l.name, d.threadsTotal || 0); });
+    }),
+    (async () => {
+      if (!personalAccount()) return;
+      const all = await imapLabels().catch(() => []);
+      const mine = all.filter((p) => names.some((n) => p.toLowerCase() === n.toLowerCase() || p.toLowerCase().startsWith(`${n.toLowerCase()}/`)));
+      const c = await imapLabelCounts(mine).catch(() => ({}));
+      for (const [p, n] of Object.entries(c)) add(p, n);
+    })(),
+  ]);
+  res.json({ tags: out });
+}
+
+async function handleRemoved(req, res, db) {
+  const { data: row } = await db.from('app_state').select('value').eq('key', REMOVED_KEY).maybeSingle();
+  let list = Array.isArray(row?.value) ? row.value : [];
+  if (req.method === 'POST' && req.body?.restore) {
+    list = list.filter((x) => !(x.from === req.body.restore && x.account === String(req.body.account || '').toLowerCase()));
+    await db.from('app_state').update({ value: list }).eq('key', REMOVED_KEY);
+  }
+  res.json({ list });
+}
 
 /* ── handlers ── */
 async function handleAccounts(req, res, db) {
@@ -228,15 +365,38 @@ async function handleCallback(req, res, db) {
 
 export async function handleInbox(req, res, db) {
   const account = String(req.query?.account || '').toLowerCase();
-  const [{ threads = [] }, { labels: allLabels = [] }] = await Promise.all([
-    gmail(db, account, '/threads?labelIds=INBOX&maxResults=75'),
+  const want = String(req.query?.label || '');
+  const search = String(req.query?.q || '').slice(0, 200);
+  const [{ labels: allLabels = [] }, shared] = await Promise.all([
     gmail(db, account, '/labels').catch(() => ({ labels: [] })),
+    sharedTags(db),
   ]);
   const userLabels = allLabels.filter((l) => l.type === 'user');
-  const tags = pickTags(userLabels.map((l) => l.name));
+  const sharedNames = shared.map((t) => t.name);
+  // A tag view (e.g. Waiting) lists everything with that label, in the inbox or not.
+  const wantId = search ? 'search' : want ? userLabels.find((l) => l.name.toLowerCase() === want.toLowerCase())?.id : 'INBOX';
+  if (!wantId) return res.json({ threads: [], tags: sharedNames, failed: 0 });
+  // A tag view also pulls its sub-labels (Newsletters/Alex Hormozi …), newest first, no duplicates.
+  const subLabels = want && !search ? userLabels.filter((l) => l.name.toLowerCase().startsWith(`${want.toLowerCase()}/`)) : [];
+  let threads = [];
+  // (Work Gmail has no inbox tabs, so its plain inbox is everything in INBOX.)
+  if (search) ({ threads = [] } = await gmail(db, account, `/threads?q=${encodeURIComponent(search)}&maxResults=50`));
+  else {
+    const lists = await Promise.all([wantId, ...subLabels.map((l) => l.id)].map((id) => gmail(db, account, `/threads?labelIds=${encodeURIComponent(id)}&maxResults=${subLabels.length ? 15 : 40}`).then((r) => r.threads || []).catch(() => [])));
+    const seen = new Set();
+    threads = lists.flat().filter((t) => !seen.has(t.id) && seen.add(t.id)).slice(0, 60);
+  }
+  const tags = tagObjs(sharedNames);
   const nameById = Object.fromEntries(userLabels.map((l) => [l.id, l.name]));
-  const meta = await pool(threads, 8, (th) => gmail(db, account,
-    `/threads/${th.id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=List-Unsubscribe`));
+  // Thread details are cached until the thread changes (historyId) — saves most of Gmail's per-minute quota.
+  const meta = await pool(threads, 8, async (th) => {
+    const ck = `${account}:${th.id}:${th.historyId}`;
+    if (META_CACHE.has(ck)) return META_CACHE.get(ck);
+    const m = await gmail(db, account, `/threads/${th.id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=List-Unsubscribe`);
+    if (META_CACHE.size > 3000) META_CACHE.clear();
+    META_CACHE.set(ck, m);
+    return m;
+  });
   const out = [];
   for (const t of meta) {
     if (!t?.messages?.length) continue;
@@ -259,12 +419,15 @@ export async function handleInbox(req, res, db) {
       unsubscribe: t.messages.some((m) => !!header(m, 'List-Unsubscribe')),
     };
     row.bucket = bucket(row, account);
-    Object.assign(row, withTags(row, row.bucket, tags, labels.map((id) => nameById[id]).filter((n) => tags.some((x) => x.name === n))));
+    Object.assign(row, withTags(row, row.bucket, tags, labels.map((id) => nameById[id]).filter((n) => sharedNames.includes(n))));
+    row.inInbox = labels.includes('INBOX');
+    row.cat = labels.some((l) => /^CATEGORY_(PROMOTIONS|SOCIAL|UPDATES|FORUMS)$/.test(l)); // Gmail's other tabs (not Primary)
+    if (want) row.sub = labels.map((id) => nameById[id]).find((n) => n && n.toLowerCase().startsWith(`${want.toLowerCase()}/`))?.split('/').slice(1).join('/') || '';
     delete row.labels;
     out.push(row);
   }
   out.sort((a, b) => new Date(b.at) - new Date(a.at));
-  res.json({ threads: out, tags: tags.map((x) => x.name), failed: meta.filter((m) => m?.error).length });
+  res.json({ threads: out, tags: sharedNames, failed: meta.filter((m) => m?.error).length });
 }
 
 // Add or remove one of your labels on threads: { account, ids, name, remove }.
@@ -273,10 +436,10 @@ async function handleTag(req, res, db) {
   const list = (Array.isArray(ids) ? ids : []).filter((x) => /^[0-9a-f]+$/i.test(x)).slice(0, 200);
   if (!list.length || !name) return res.status(400).json({ error: 'ids and name required' });
   const acct = String(account).toLowerCase();
-  const { labels = [] } = await gmail(db, acct, '/labels');
-  const label = labels.find((l) => l.name === name);
-  if (!label) return res.status(404).json({ error: `No Gmail label named "${name}"` });
-  const body = JSON.stringify(remove ? { removeLabelIds: [label.id] } : { addLabelIds: [label.id] });
+  const labelId = await ensureLabel(db, acct, String(name));
+  // move: tag it AND take it out of the inbox (e.g. "Move to Waiting").
+  const move = !remove && !!req.body?.move;
+  const body = JSON.stringify(remove ? { removeLabelIds: [labelId] } : { addLabelIds: [labelId], ...(move ? { removeLabelIds: ['INBOX'] } : {}) });
   const r = await pool(list, 6, (id) => gmail(db, acct, `/threads/${id}/modify`, { method: 'POST', body }));
   res.json({ ok: true, failed: r.filter((x) => x?.error).length });
 }
@@ -301,6 +464,7 @@ async function handleThread(req, res, db) {
         references: header(m, 'References'),
         at: new Date(Number(m.internalDate)).toISOString(),
         text: stripQuoted(full).slice(0, 20000) || full.slice(0, 20000),
+        html: bodyHtml(m.payload),
         attachments: [],
       };
     }),
@@ -523,6 +687,76 @@ export async function scanLightsOrders(db, days = 60) {
     .filter((o) => { const k = `${o.store}#${o.number || o.id}`; if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
+// ── Subscription watch (AI Agents): free trials ending, renewals, new sign-ups, price changes ──
+// Reads recent billing-ish emails in the work Gmail + personal Gmail, Claude pulls out each paid
+// thing, and they're kept in app_state bills-watch = { items: { [key]: {...} }, lastScan }.
+const BILLS_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['items'],
+  properties: { items: { type: 'array', items: {
+    type: 'object', additionalProperties: false,
+    required: ['msg', 'service', 'kind', 'amount', 'every', 'date', 'note'],
+    properties: {
+      msg: { type: 'string', description: 'id of the email it came from' },
+      service: { type: 'string', description: 'company/product name, short (e.g. "LightIQ", "Amazon Prime Business")' },
+      kind: { type: 'string', enum: ['trial_ending', 'renewal_coming', 'new_subscription', 'charged', 'price_change', 'canceled'] },
+      amount: { type: 'string', description: 'e.g. "$99/mo", "$497", or "" if unknown' },
+      every: { type: 'string', enum: ['month', 'year', 'once', 'unknown'] },
+      date: { type: 'string', description: 'YYYY-MM-DD of the coming charge/trial end, or the charge date; "" if none' },
+      note: { type: 'string', description: 'one short plain sentence for Jude, e.g. "Free trial turns into $99/mo on Dec 1."' },
+    },
+  } } },
+};
+export async function scanBills(db, days = 2) {
+  const { data } = await db.from('app_state').select('key').like('key', `${ACCT}%`);
+  const accounts = (data || []).map((r) => r.key.slice(ACCT.length));
+  const account = accounts.find((a) => !/gmail\.com$/i.test(a)) || accounts[0];
+  const words = '("free trial" OR "trial ends" OR "trial ending" OR renew OR renewal OR renews OR subscription OR "will be charged" OR "auto-renew" OR membership OR "your plan" OR "receipt" OR "payment received" OR "price increase")';
+  const skip = '-from:(lightsatwholesale.com OR getjobber.com OR lowes.com OR homedepot.com OR harborfreight.com OR carolinafreshfarms.com OR quickbooks.com)';
+  const q = `newer_than:${days}d -in:sent ${words} ${skip}`;
+  const mails = [];
+  if (account) {
+    const { messages = [] } = await gmail(db, account, `/messages?maxResults=40&q=${encodeURIComponent(q)}`);
+    const full = await pool(messages, 6, async ({ id }) => {
+      const m = await gmail(db, account, `/messages/${id}?format=full`);
+      return { id, subject: header(m, 'Subject'), from: nameOf(header(m, 'From')), at: Number(m.internalDate), text: bodyText(m.payload), url: `https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#all/${id}` };
+    });
+    mails.push(...full.filter((x) => x && !x.error));
+  }
+  const personal = await imapSearch(q, 30).catch(() => []);
+  mails.push(...personal.map((p) => ({ ...p, personal: true, url: '' })));
+  const { data: prevRow } = await db.from('app_state').select('value').eq('key', 'bills-watch').maybeSingle();
+  const prev = prevRow?.value?.items || {};
+  if (!mails.length) return { items: prev, fresh: [], scanned: 0 };
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const list = mails.map((m) => `[id ${m.id}] ${new Date(m.at).toISOString().slice(0, 10)} · From: ${m.from} · Subject: ${m.subject}${m.personal ? ' · (personal Gmail)' : ''}\n${String(m.text || '').replace(/https?:\S+/g, '').replace(/\s+/g, ' ').slice(0, 1500)}`).join('\n\n---\n\n');
+  const client = new Anthropic();
+  const response = await client.beta.messages.create({
+    model: 'claude-opus-5-5', max_tokens: 4000,
+    betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: BILLS_SCHEMA } },
+    system: `You watch Jude's inbox (owner of Hey Jude's Lawn Care) for subscriptions and recurring charges he might not want: free trials about to turn paid, renewals coming up, new subscriptions he just signed up for, price increases, and recurring charges that went through. Today is ${today}.
+Only include recurring/subscription things (software, memberships, apps, Prime, domains, courses that renew). Skip one-off store purchases, supplier orders, payroll, client payments, insurance policy docs and marketing emails that don't say he's signed up or will be charged. One item per email at most. If an email isn't one of these, leave it out.`,
+    messages: [{ role: 'user', content: list }],
+  });
+  const text = response.content.find((b) => b.type === 'text')?.text || '{"items":[]}';
+  const found = JSON.parse(text).items || [];
+  const byId = Object.fromEntries(mails.map((m) => [String(m.id), m]));
+  const items = { ...prev };
+  const fresh = [];
+  for (const f of found) {
+    const k = f.service.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    if (!k) continue;
+    const m = byId[f.msg] || {};
+    const old = items[k];
+    const same = old && old.kind === f.kind && old.date === f.date && old.amount === f.amount;
+    items[k] = { ...(old || {}), service: f.service, kind: f.kind, amount: f.amount, every: f.every, date: f.date, note: f.note, url: m.url || old?.url || '', from: m.from || '', seen: new Date().toISOString(), decision: old?.decision || '' };
+    if (!same) fresh.push(items[k]);
+  }
+  const org = (await db.from('app_state').select('org_id').not('org_id', 'is', null).limit(1).maybeSingle()).data?.org_id;
+  await db.from('app_state').upsert({ key: 'bills-watch', value: { items, lastScan: new Date().toISOString() }, ...(org ? { org_id: org } : {}) }, { onConflict: 'key' });
+  return { items, fresh, scanned: mails.length };
+}
+
 export default async function handler(req, res) {
   const db = getSupabaseAdmin();
   const isCallback = String(req.originalUrl || req.url || '').startsWith('/api/gmail-callback') || req.query?.action === 'callback';
@@ -539,19 +773,34 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'account required' });
     }
     if (action === 'accounts' && req.method === 'GET') return await handleAccounts(req, res, db);
+    if (action === 'tags') return await handleTags(req, res, db);
+    if (action === 'unsubscribe' && req.method === 'POST') return await handleUnsubscribe(req, res, db);
+    if (action === 'removed') return await handleRemoved(req, res, db);
+    if (action === 'tag-counts') return await handleTagCounts(req, res, db);
     if (action === 'receipt-check' && req.method === 'POST') return await handleReceiptCheck(req, res, db);
     if (action === 'lights-orders' && req.method === 'GET') return res.json({ orders: await scanLightsOrders(db, Math.min(365, Number(req.query?.days) || 60)) });
     if (action === 'connect' && req.method === 'GET') return await handleConnect(req, res, db, who.user);
     if (isPersonal(account)) {
       if (action === 'inbox' && req.method === 'GET') {
-        const [rows, names] = await Promise.all([imapInbox(), imapLabels().catch(() => [])]);
-        const tags = pickTags(names);
-        const threads = rows.map((t) => { const b = bucket(t, account); const { labels, gl = [], ...rest } = t; return { ...rest, bucket: b, ...withTags(t, b, tags, gl.filter((n) => tags.some((x) => x.name === n))) }; });
-        return res.json({ threads, tags: tags.map((x) => x.name), failed: 0 });
+        const want = String(req.query?.label || '').replace(/"/g, '');
+        const search = String(req.query?.q || '').slice(0, 200);
+        const subs = want && !search ? (await imapLabels().catch(() => [])).filter((n) => n.toLowerCase().startsWith(`${want.toLowerCase()}/`)) : [];
+        const lq = want ? [want, ...subs].map((n) => `label:"${n.replace(/"/g, '')}"`).join(' OR ') : '';
+        const [rows, shared] = await Promise.all([imapInbox(search || lq || (req.query?.all ? '' : 'in:inbox category:primary')) /* personal Gmail uses inbox tabs: plain inbox = Primary, like Gmail */, sharedTags(db)]);
+        const sharedNames = shared.map((t) => t.name);
+        const tags = tagObjs(sharedNames);
+        const threads = rows.map((t) => { const b = bucket(t, account); const { labels, gl = [], ...rest } = t; return { ...rest, bucket: b, cat: (labels || []).length > 0, inInbox: !(want || search) || gl.some((n) => /^\\?Inbox$/i.test(n)), sub: want ? (gl.find((n) => n.toLowerCase().startsWith(`${want.toLowerCase()}/`)) || '').split('/').slice(1).join('/') : '', ...withTags(t, b, tags, gl.filter((n) => sharedNames.includes(n))) }; });
+        return res.json({ threads, tags: sharedNames, failed: 0 });
       }
       if (action === 'thread' && req.method === 'GET') return res.json(await imapThread(String(req.query?.id || '')));
       if ((action === 'archive' || action === 'unarchive') && req.method === 'POST') return res.json(await imapArchive((req.body?.ids || []).map(String).slice(0, 200), action === 'unarchive'));
-      if (action === 'tag' && req.method === 'POST') return res.json(await imapTag((req.body?.ids || []).map(String).slice(0, 200), String(req.body?.name || ''), !!req.body?.remove));
+      if (action === 'tag' && req.method === 'POST') {
+        const ids = (req.body?.ids || []).map(String).slice(0, 200);
+        await imapMakeLabel(String(req.body?.name || '')).catch(() => {});
+        const r = await imapTag(ids, String(req.body?.name || ''), !!req.body?.remove);
+        if (!req.body?.remove && req.body?.move) await imapArchive(ids, false);
+        return res.json(r);
+      }
       if ((action === 'trash' || action === 'untrash') && req.method === 'POST') return res.json(await imapTrash((req.body?.ids || []).map(String).slice(0, 200), action === 'untrash'));
       if (action === 'send' && req.method === 'POST') {
         const { to, subject, inReplyTo, references, content } = req.body || {};
