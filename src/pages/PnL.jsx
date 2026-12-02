@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { TrendingUp } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useAppStore } from '../store/AppStoreContext';
+import { supabase } from '../lib/supabase';
 import QbTransactions from '../components/QbTransactions';
 import MoneyStory from '../components/MoneyStory';
 import Overhead from '../components/Overhead';
@@ -23,7 +25,23 @@ function findRow(rows, name) {
   return null;
 }
 
+// Safe cash list: shows right away (its own tiny query) instead of waiting for the whole Hub store to load.
+function useSafeCash() {
+  const stored = useAppStore((s) => s.cashSafe);
+  const setStored = useAppStore((s) => s.setCashSafe);
+  const [direct, setDirect] = useState(null);
+  useEffect(() => {
+    supabase.from('app_state').select('value').eq('key', 'greenteam-cashSafe').maybeSingle()
+      .then(({ data }) => setDirect(Array.isArray(data?.value) ? data.value : []));
+  }, []);
+  const log = stored && stored.length ? stored : direct || [];
+  const setLog = (v) => { setDirect(v); setStored(v); };
+  return [log, setLog, direct !== null || (stored && stored.length > 0)];
+}
+
 export default function PnL() {
+  const [cashLog, setCashLog, cashReady] = useSafeCash();
+  const cash = cashLog.reduce((t, x) => t + (Number(x.amount) || 0), 0); // cash in the safe = income not in QuickBooks yet
   const { session } = useAuth();
   const token = session?.access_token || '';
   // Last report shows instantly (cached in this browser), then refreshes from QuickBooks.
@@ -75,14 +93,15 @@ export default function PnL() {
     const sum = (k, f) => upTo.reduce((t, m) => t + (m[k]?.[f] || 0), 0);
     const withNow = months.filter((m) => m.now && m.now.rev > 0);
     const best = withNow.reduce((b, m) => (!b || m.now.rev > b.now.rev ? m : b), null);
+    // Cash in the safe hasn't hit the bank, so QuickBooks doesn't have it: add it to this year's numbers.
     return {
-      rev: sum('now', 'rev'), lastRev: sum('last', 'rev'),
-      net: sum('now', 'net'), lastNet: sum('last', 'net'),
-      gross: sum('now', 'gross'),
+      rev: sum('now', 'rev') + cash, lastRev: sum('last', 'rev'),
+      net: sum('now', 'net') + cash, lastNet: sum('last', 'net'),
+      gross: sum('now', 'gross') + cash,
       avg: withNow.length ? withNow.reduce((t, m) => t + m.now.rev, 0) / withNow.length : 0,
       best,
     };
-  }, [months, thisMonth]);
+  }, [months, thisMonth, cash]);
 
   const max = months ? Math.max(1, ...months.flatMap((m) => [m.now?.rev || 0, m.last?.rev || 0])) : 1;
 
@@ -93,6 +112,8 @@ export default function PnL() {
         <a href="https://qbo.intuit.com/app/homepage" target="_blank" rel="noopener noreferrer" className="rounded-lg bg-[#2CA01C] px-3 py-1.5 text-sm font-bold text-white hover:brightness-110">Account ↗</a>
       </div>
       <p className="text-sm text-tertiary mt-1">From QuickBooks · revenue and profit by month, {year} vs {year - 1}</p>
+
+      <CashSafe log={cashLog} setLog={setCashLog} ready={cashReady} />
 
       {error && (
         <p className="mt-4 rounded-lg bg-red-500/10 text-red-400 px-3 py-2 text-sm">
@@ -110,7 +131,7 @@ export default function PnL() {
             const np = totals.rev > 0 ? Math.round((totals.net / totals.rev) * 100) : 0;
             const revChange = pct(totals.rev, totals.lastRev);
             const cards = [
-              ['Revenue', money(totals.rev), revChange != null ? `${revChange >= 0 ? '▲' : '▼'} ${Math.abs(revChange)}% vs last year` : '', revChange >= 0 ? 'text-emerald-500' : 'text-red-400'],
+              ['Revenue', money(totals.rev), `${revChange != null ? `${revChange >= 0 ? '▲' : '▼'} ${Math.abs(revChange)}% vs last year` : ''}${cash ? ` · incl. ${money(cash)} cash in safe` : ''}`, revChange >= 0 ? 'text-emerald-500' : 'text-red-400'],
               ['Gross profit', `${gp}%`, `${money(totals.gross)} · goal 40–50%`, gp >= 40 ? 'text-emerald-500' : 'text-amber-500'],
               ['Net profit', `${np}%`, `${money(totals.net)} · goal 15–20%`, np >= 15 ? 'text-emerald-500' : 'text-amber-500'],
             ];
@@ -219,5 +240,63 @@ export default function PnL() {
         </div>
       )}
     </div>
+  );
+}
+
+// Cash in the business safe: each cash in (deposit, payment) or cash out with what it's for. Total = sum.
+// Tracking only, not part of the P&L math. Stored as [{ id, amount (+ in / − out), note, at }].
+function CashSafe({ log, setLog, ready }) {
+  const [mode, setMode] = useState(''); // '' | 'in' | 'out'
+  const [amt, setAmt] = useState('');
+  const [note, setNote] = useState('');
+  const [all, setAll] = useState(false);
+  const list = [...log].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const total = list.reduce((t, x) => t + (Number(x.amount) || 0), 0);
+  const fmt = (n) => `$${Math.abs(Number(n || 0)).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+  const day = (iso) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const save = () => {
+    const n = Number(String(amt).replace(/[^0-9.]/g, ''));
+    if (!n || !note.trim()) return;
+    const at = new Date().toISOString();
+    setLog([{ id: `cs-${at}`, amount: mode === 'out' ? -n : n, note: note.trim(), at }, ...log]);
+    setAmt(''); setNote(''); setMode('');
+  };
+  const remove = (id) => setLog(log.filter((x) => x.id !== id));
+  return (
+    <section className="rounded-2xl border border-border-subtle bg-card p-4 sm:p-5 mt-5">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-xs text-muted">Cash in safe</p>
+          <p className="text-3xl font-black text-primary">{ready ? fmt(total) : '…'}</p>
+          <p className="text-xs text-tertiary mt-0.5">{list.length ? `Counted in revenue until deposited · log "− Cash out: deposited" when it goes to the bank` : 'Nothing logged yet'}</p>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={() => setMode(mode === 'in' ? '' : 'in')} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-bold text-white cursor-pointer">+ Cash in</button>
+          <button onClick={() => setMode(mode === 'out' ? '' : 'out')} className="rounded-lg border border-border-subtle px-3 py-1.5 text-sm font-bold text-primary cursor-pointer">− Cash out</button>
+        </div>
+      </div>
+      {mode && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <input autoFocus inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} placeholder="Amount ($)"
+            className="w-32 rounded-lg border border-border-subtle bg-surface-alt px-3 py-2 text-sm text-primary" />
+          <input value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} placeholder={mode === 'in' ? 'What for? e.g. Rob Dance deposit' : 'What for? e.g. bank deposit, supplies'}
+            className="flex-1 min-w-[160px] rounded-lg border border-border-subtle bg-surface-alt px-3 py-2 text-sm text-primary" />
+          <button onClick={save} className={`rounded-lg px-4 py-2 text-sm font-bold text-white cursor-pointer ${mode === 'in' ? 'bg-emerald-600' : 'bg-red-500'}`}>Save</button>
+        </div>
+      )}
+      {list.length > 0 && (
+        <div className="mt-3 border-t border-border-subtle pt-2">
+          {(all ? list : list.slice(0, 8)).map((x) => (
+            <div key={x.id} className="group flex items-center gap-3 py-1 text-sm">
+              <span className="w-14 shrink-0 text-muted">{day(x.at)}</span>
+              <span className="flex-1 truncate text-primary">{x.note || '—'}</span>
+              <span className={`font-bold ${x.amount < 0 ? 'text-red-400' : 'text-emerald-500'}`}>{x.amount < 0 ? '−' : '+'}{fmt(x.amount)}</span>
+              <button onClick={() => remove(x.id)} className="opacity-0 group-hover:opacity-100 text-xs text-muted hover:text-red-400 cursor-pointer">Remove</button>
+            </div>
+          ))}
+          {list.length > 8 && <button onClick={() => setAll((a) => !a)} className="text-xs font-semibold text-sky-500 cursor-pointer">{all ? 'Show less' : `Show all ${list.length}`}</button>}
+        </div>
+      )}
+    </section>
   );
 }

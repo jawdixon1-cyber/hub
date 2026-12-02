@@ -142,3 +142,29 @@ export function withGrid(src) {
     img.src = src;
   });
 }
+
+// Photo + grid + the runs Jude drew (thick colored lines, numbered at their middles), for Claude to measure.
+export async function withDrawnLines(src, lines) {
+  const gridded = await withGrid(src);
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+      const W = c.width / 1000, H = c.height / 1000, lw = Math.max(4, Math.round(Math.min(c.width, c.height) / 160));
+      const COLORS = { easy: '#22c55e', medium: '#facc15', hard: '#ef4444' };
+      lines.forEach((l, i) => {
+        if (!(l.points?.length > 1)) return;
+        g.strokeStyle = COLORS[l.level] || '#00e5ff'; g.lineWidth = lw; g.lineJoin = 'round'; g.lineCap = 'round';
+        g.beginPath(); l.points.forEach((q, k) => (k ? g.lineTo(q.x * W, q.y * H) : g.moveTo(q.x * W, q.y * H))); g.stroke();
+        const m = l.points[Math.floor((l.points.length - 1) / 2)], m2 = l.points[Math.ceil((l.points.length - 1) / 2)];
+        const x = ((m.x + m2.x) / 2) * W, y = ((m.y + m2.y) / 2) * H, r = lw * 2.6;
+        g.fillStyle = '#000'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+        g.fillStyle = '#fff'; g.font = `bold ${Math.round(r * 1.2)}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), x, y + 1);
+      });
+      resolve(c.toDataURL('image/jpeg', 0.88));
+    };
+    img.onerror = () => reject(new Error('Could not read that image.'));
+    img.src = gridded;
+  });
+}

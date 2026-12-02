@@ -58,6 +58,7 @@ const STATE_KEYS = [
   { key: 'userXP',              supaKey: 'greenteam-userXP',              initial: {} },
   { key: 'vehicles',            supaKey: 'greenteam-vehicles',            initial: initialVehicles },
   { key: 'mileageLog',          supaKey: 'greenteam-mileageLog',          initial: initialMileageLog },
+  { key: 'cashSafe',            supaKey: 'greenteam-cashSafe',            initial: [] }, // cash counted in the business safe: [{ id, amount, note, at }]
   { key: 'schedColors',         supaKey: 'greenteam-schedColors',         initial: null }, // Schedule color rules: { types: {Visit,Assessment,Task,Event}, rules: [{ id, words, color }] }
   { key: 'routeOrder',          supaKey: 'greenteam-routeOrder',          initial: {} }, // Schedule: 'YYYY-MM-DD' -> [item ids] (anytime stop order; Jobber's API can't reorder)
   { key: 'planNotes',           supaKey: 'greenteam-planNotes',           initial: {} }, // Plans page: clientId -> { reason, note, dnc, updatedAt }
@@ -155,7 +156,7 @@ const MERGE_KEYS = new Set(['greenteam-routeOrder', 'greenteam-planNotes', 'gree
   'greenteam-lightsSupplies', 'greenteam-lightsOrders', 'greenteam-lightsJobs', 'greenteam-lightsReturns', 'greenteam-lightsColdLeads',
   // Owner checklists: an old tab saved its copy over restored headers/steps (2026-11-17).
   'greenteam-ownerStartChecklist', 'greenteam-ownerEndChecklist',
-  'greenteam-socialIdeas', 'greenteam-planner']);
+  'greenteam-socialIdeas', 'greenteam-planner', 'greenteam-cashSafe']);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 const byId = (arr) => Array.isArray(arr) && arr.every((x) => isObj(x) && x.id != null);

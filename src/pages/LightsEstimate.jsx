@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { NIGHT_PROMPT, AFTER_DESIGNS, buildAfterPrompt } from '../lib/lightsPrompt';
 import { Camera, Copy, Check, Sparkles, Trash2, Plus, ExternalLink, MapPin, Download } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { priceOf, prices, EST_RATES, toJpeg, withGrid, fileToDataUrl, listEstimates, getEstimateImages, saveEstimate, removeEstimate, estimateUrl, toggleMyView } from '../lib/lightsEstimate';
+import { priceOf, prices, EST_RATES, toJpeg, withGrid, fileToDataUrl, listEstimates, getEstimateImages, saveEstimate, removeEstimate, estimateUrl, toggleMyView, withDrawnLines } from '../lib/lightsEstimate';
 
 // Lights price-range estimate: house photo → Claude guesses the roofline feet → range + 2 mockups (made in Jude's ChatGPT) → private link.
 const money = (n) => `$${(Number(n) || 0).toLocaleString('en-US', Number.isInteger(Math.round((Number(n) || 0) * 100) / 100) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; // cents only when there are some
@@ -13,7 +13,7 @@ const BLANK = { client: '', phone: '', address: '', lines: [], notes: '', confid
 const LEVELS = ['easy', 'medium', 'hard'];
 const DRAFT_KEY = 'hub-lights-estimate-draft';
 const FORM_URL = 'https://estimate.heyjudeschristmaslights.com'; // Squarespace forward -> hub /rough-estimate-form // the C9 roofline lead form (text this to people asking for a price)
-const LEVEL_COLOR = { easy: '#22c55e', medium: '#f59e0b', hard: '#ef4444' };
+const LEVEL_COLOR = { easy: '#22c55e', medium: '#facc15', hard: '#ef4444' };
 // Spot for a run's number badge: the middle of its traced line.
 const midOf = (pts) => {
   if (!pts?.length) return null;
@@ -62,6 +62,11 @@ export default function LightsEstimate() {
   const [formCopied, setFormCopied] = useState(false);
   const [noTags, setNoTags] = useState(false); // hide the run # dots to see the lines
   const [hot, setHot] = useState(-1); // run highlighted on the photo
+  // Draw mode: tap the photo to drop points along a roofline; "Done" finishes that run. Then Claude measures them.
+  const [draw, setDraw] = useState(false);
+  const [pts, setPts] = useState([]); // run being drawn (0-1000 grid)
+  const [drawLevel, setDrawLevel] = useState('easy');
+  const photoBox = useRef(null);
   // 'list' = table of everyone; 'edit' = one person's estimate. Opening from a lead's $ Range button (or a draft) goes straight to edit.
   // Always land on the list; an unsaved draft shows as a "Resume" bar instead of opening on its own.
   const [view, setView] = useState(() => (params.get('client') || params.get('phone') ? 'edit' : 'list'));
@@ -98,6 +103,11 @@ export default function LightsEstimate() {
   const setImg = (k, v) => { setImgs((m) => ({ ...m, [k]: v })); setDirtyImgs((m) => ({ ...m, [k]: v })); };
   const rate = { ...prices(), ...EST_RATES, ...(est.rates || {}) };
   const p = priceOf(est.lines, est.rates);
+  // Dormers: tagged per run (auto-tagged if the label says dormer). Their page also shows the price without them.
+  const isDormer = (l) => (l.dormer != null ? !!l.dormer : /dormer/i.test(l.label || ''));
+  const hasDorm = est.lines.some(isDormer) && est.lines.some((l) => !isDormer(l));
+  const pNo = priceOf(est.lines.filter((l) => !isDormer(l)), est.rates);
+  const noDorm = hasDorm ? { low: pNo.low, high: pNo.high } : null;
   const setRate = (k, v) => setEst((e) => ({ ...e, rates: { ...(e.rates || {}), [k]: v.replace(/[^\d.]/g, '') } }));
 
   const open = async (e) => {
@@ -156,6 +166,36 @@ export default function LightsEstimate() {
   const PARTS = [['ridge', 'Top ridge'], ['left', 'Left side'], ['right', 'Right side'], ['back', 'Back']];
   const [parts, setParts] = useState(() => { try { return JSON.parse(localStorage.getItem('le-parts') || '{}'); } catch { return {}; } });
   useEffect(() => { try { localStorage.setItem('le-parts', JSON.stringify(parts)); } catch { /* ignore */ } }, [parts]);
+  const tapPhoto = (e) => {
+    if (!draw || !photoBox.current) return;
+    if (hot >= 0 && !pts.length) { setHot(-1); return; } // tapping off a picked line just un-picks it
+    const r = photoBox.current.getBoundingClientRect();
+    const x = Math.round(((e.clientX - r.left) / r.width) * 1000), y = Math.round(((e.clientY - r.top) / r.height) * 1000);
+    setPts((p) => [...p, { x: Math.max(0, Math.min(1000, x)), y: Math.max(0, Math.min(1000, y)) }]);
+  };
+  const finishRun = () => {
+    if (pts.length < 2) return;
+    // Drawing for a run that had no line yet (e.g. "+ Add a run") fills that run; otherwise it's a new run.
+    setEst((e) => { const t = e.drawInto; const { drawInto, ...rest } = e;
+      if (t != null && rest.lines[t] && !(rest.lines[t].points?.length > 1)) return { ...rest, lines: rest.lines.map((l, i) => (i === t ? { ...l, level: drawLevel, points: pts, drawn: true, measured: false } : l)) };
+      return { ...rest, lines: [...rest.lines, { label: 'Drawn run', feet: 0, level: drawLevel, points: pts, drawn: true }] }; });
+    setPts([]);
+  };
+  // Claude measures the runs Jude drew (feet + label + level); keeps his lines exactly where he put them.
+  const measureMine = async () => {
+    const idx = est.lines.map((l, i) => (l.drawn && !l.measured && l.points?.length > 1 ? i : -1)).filter((i) => i >= 0);
+    if (!idx.length) { setErr('Draw a line first.'); return; }
+    const mine = idx.map((i) => est.lines[i]);
+    setBusy('measure'); setErr('');
+    try {
+      const r = await post('/api/lights-measure', { mode: 'estimate', drawn: mine.map((l) => ({ points: l.points, level: l.level })), photo: await withDrawnLines(imgs.photo, mine) });
+      const byN = Object.fromEntries((r.lines || []).map((l) => [l.n, l]));
+      // Only the new lines change; Claude's lines and anything already measured stay as they are. Keeps the level Jude picked.
+      setEst((e) => ({ ...e, lines: e.lines.map((l, i) => { const k = idx.indexOf(i); if (k < 0 || !byN[k + 1]) return l; return { ...l, label: byN[k + 1].label || l.label, feet: Math.round(byN[k + 1].feet || 0), measured: true }; }) }));
+    } catch (e) { setErr(e.message); }
+    setBusy('');
+  };
+
   const read = async () => {
     setBusy('read'); setErr('');
     try {
@@ -220,7 +260,7 @@ I'm attaching 2 photos of the same house: the clean photo (edit this one) and a 
   const save = async () => {
     setBusy('save'); setErr('');
     try {
-      const saved = await saveEstimate({ ...est, low: p.low, high: p.high, est: p.est, feet: p.total }, dirtyImgs, orgId);
+      const saved = await saveEstimate({ ...est, low: p.low, high: p.high, est: p.est, feet: p.total, noDorm }, dirtyImgs, orgId);
       setEst(saved); setDirtyImgs({}); refresh();
       return saved;
     } catch (e) { setErr(e.message); }
@@ -237,7 +277,7 @@ I'm attaching 2 photos of the same house: the clean photo (edit this one) and a 
     const t = setTimeout(async () => {
       try {
         const pics = dirtyImgs;
-        const saved = await saveEstimate({ ...est, low: p.low, high: p.high, est: p.est, feet: p.total }, pics, orgId);
+        const saved = await saveEstimate({ ...est, low: p.low, high: p.high, est: p.est, feet: p.total, noDorm }, pics, orgId);
         setEst((cur) => ({ ...cur, id: saved.id, token: saved.token, createdAt: saved.createdAt, has: saved.has, low: saved.low, high: saved.high, updatedAt: saved.updatedAt }));
         setDirtyImgs((d) => Object.fromEntries(Object.entries(d).filter(([k, v]) => pics[k] !== v)));
         setAutoSaved(est.lines.length ? `Saved · their page shows ${money(p.low)}–${money(p.high)}` : 'Saved');
@@ -387,6 +427,8 @@ I'm attaching 2 photos of the same house: the clean photo (edit this one) and a 
                 </div>
               )}
               {imgs.photo && <button onClick={read} disabled={!!busy} className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white cursor-pointer disabled:opacity-50"><Sparkles size={14} /> {busy === 'read' ? 'Reading roofline…' : est.lines.length ? 'Re-read photo' : 'Estimate from photo'}</button>}
+              {imgs.photo && <button onClick={() => { setDraw((d) => !d); setPts([]); setHot(-1); setEst((e) => { const { drawInto, ...rest } = e; return rest; }); }} className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-bold cursor-pointer ${draw ? 'bg-sky-600 text-white' : 'bg-surface-alt text-primary'}`}>✏️ {draw ? 'Done adding lines' : 'Add / edit lines'}</button>}
+              {imgs.photo && est.lines.some((l) => l.drawn && !l.measured) && <button onClick={measureMine} disabled={!!busy} className="flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-sm font-bold text-white cursor-pointer disabled:opacity-50"><Sparkles size={14} /> {busy === 'measure' ? 'Measuring…' : `Measure my new lines (${est.lines.filter((l) => l.drawn && !l.measured).length})`}</button>}
               {imgs.photo && est.lines.length > 0 && <button onClick={addRidge} disabled={!!busy} title="Adds the peak across the very top of the roof (rated hard)" className="flex items-center gap-1.5 rounded-lg bg-surface-alt px-3 py-2 text-sm font-bold text-primary cursor-pointer disabled:opacity-50"><Plus size={14} /> {busy === 'ridge' ? 'Finding ridge…' : 'Add top ridge'}</button>}
               {imgs.photo && est.lines.length > 0 && ['Left side', 'Right side', 'Back'].map((side) => (
                 <button key={side} onClick={() => addSide(side)} disabled={!!busy} title={`Adds the ${side.toLowerCase()}'s rooflines, worked out from this photo (hidden parts estimated)`}
@@ -396,15 +438,36 @@ I'm attaching 2 photos of the same house: the clean photo (edit this one) and a 
               ))}
             </div>
             {imgs.photo && (
-              <div className="relative rounded-lg overflow-hidden bg-black">
-                <img src={imgs.photo} alt="" className="w-full block" />
+              <div className="space-y-2">
+              {draw && hot >= 0 && est.lines[hot] && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-500/15 px-3 py-2 text-xs text-primary">
+                  <b>Line #{hot + 1}</b> · difficulty:
+                  {LEVELS.map((lv) => <button key={lv} onClick={() => editLine(hot, { level: lv })} className={`rounded-md px-2 py-1 font-bold capitalize cursor-pointer ${est.lines[hot].level === lv ? 'text-white' : 'bg-surface-alt'}`} style={est.lines[hot].level === lv ? { background: LEVEL_COLOR[lv] } : undefined}>{lv}</button>)}
+                  <span className="flex-1" />
+                  <button onClick={() => { const i = hot; setHot(-1); setEst((e) => ({ ...e, lines: e.lines.filter((_, j) => j !== i) })); }} className="flex items-center gap-1 rounded-md bg-rose-600 px-2 py-1 font-bold text-white cursor-pointer"><Trash2 size={12} /> Delete line</button>
+                  <button onClick={() => setHot(-1)} className="rounded-md bg-surface-alt px-3 py-1 font-bold cursor-pointer">Done</button>
+                </div>
+              )}
+              {draw && !(hot >= 0 && est.lines[hot]) && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg bg-sky-500/10 px-3 py-2 text-xs text-primary">
+                  {est.drawInto != null && est.lines[est.drawInto] && <b className="text-sky-700 dark:text-sky-400">Drawing #{est.drawInto + 1} {est.lines[est.drawInto].label}:</b>} <b>Tap a # dot</b> to change or delete that line. <b>To add one:</b> tap along the roofline (a point at each corner), then <b>Done</b>. How hard:
+                  {LEVELS.map((lv) => <button key={lv} onClick={() => setDrawLevel(lv)} className={`rounded-md px-2 py-1 font-bold capitalize cursor-pointer ${drawLevel === lv ? 'text-white' : 'bg-surface-alt'}`} style={drawLevel === lv ? { background: LEVEL_COLOR[lv] } : undefined}>{lv}</button>)}
+                  <span className="flex-1" />
+                  <button onClick={() => setPts((p) => p.slice(0, -1))} disabled={!pts.length} className="rounded-md bg-surface-alt px-2 py-1 font-bold cursor-pointer disabled:opacity-40">Undo point</button>
+                  <button onClick={finishRun} disabled={pts.length < 2} className="rounded-md bg-sky-600 px-3 py-1 font-bold text-white cursor-pointer disabled:opacity-40">Done with this line</button>
+                </div>
+              )}
+              <div ref={photoBox} onClick={tapPhoto} className={`relative rounded-lg overflow-hidden bg-black ${draw ? 'cursor-crosshair' : ''}`}>
+                <img src={imgs.photo} alt="" className="w-full block select-none" draggable={false} />
                 <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none">
+                  {pts.length > 0 && <polyline points={pts.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke={LEVEL_COLOR[drawLevel]} strokeWidth={4} strokeDasharray="10 6" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />}
+                  {pts.map((q, k) => <circle key={k} cx={q.x} cy={q.y} r={6} fill="#fff" stroke={LEVEL_COLOR[drawLevel]} strokeWidth={2} vectorEffect="non-scaling-stroke" />)}
                   {est.lines.map((l, i) => (l.points?.length > 1 ? (
                     <polyline key={i} points={l.points.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke={LEVEL_COLOR[l.level] || '#fff'} strokeWidth={hot === i ? 7 : 4} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" opacity={hot === -1 || hot === i ? 1 : 0.35} />
                   ) : null))}
                 </svg>
                 {!noTags && est.lines.map((l, i) => { const m = midOf(l.points); return m ? (
-                  <button key={i} onMouseEnter={() => setHot(i)} onMouseLeave={() => setHot(-1)} onClick={() => setHot(hot === i ? -1 : i)}
+                  <button key={i} onMouseEnter={() => !draw && setHot(i)} onMouseLeave={() => !draw && setHot(-1)} onClick={(ev) => { ev.stopPropagation(); setHot(hot === i ? -1 : i); }}
                     title={`Run ${i + 1} · ${l.feet} ft`}
                     className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full text-[10px] font-black text-white shadow cursor-pointer whitespace-nowrap ring-1 ring-white/80 ${hot === i ? 'px-1.5 py-0.5 z-10' : 'w-[18px] h-[18px] leading-[18px] text-center opacity-80'}`}
                     style={{ left: `${m.x / 10}%`, top: `${m.y / 10}%`, background: LEVEL_COLOR[l.level] || '#333' }}>
@@ -412,8 +475,9 @@ I'm attaching 2 photos of the same house: the clean photo (edit this one) and a 
                   </button>
                 ) : null; })}
                 {est.lines.some((l) => l.points?.length) && (
-                  <button onClick={() => setNoTags((v) => !v)} className="absolute top-2 right-2 rounded-md bg-black/60 px-2 py-1 text-[11px] font-bold text-white cursor-pointer">{noTags ? 'Show #s' : 'Hide #s'}</button>
+                  <button onClick={(e) => { e.stopPropagation(); setNoTags((v) => !v); }} className="absolute top-2 right-2 rounded-md bg-black/60 px-2 py-1 text-[11px] font-bold text-white cursor-pointer">{noTags ? 'Show #s' : 'Hide #s'}</button>
                 )}
+              </div>
               </div>
             )}
             {['x1', 'x2', 'x3'].some((k) => imgs[k]) && (
@@ -429,7 +493,8 @@ I'm attaching 2 photos of the same house: the clean photo (edit this one) and a 
             {est.lines.some((l) => !(l.points?.length > 1)) && (
               <div className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-primary">
                 <b>Not in this photo (added from the sides/back):</b>{' '}
-                {est.lines.map((l, i) => ({ l, i })).filter(({ l }) => !(l.points?.length > 1)).map(({ l, i }) => `#${i + 1} ${l.label} ${l.feet} ft`).join(' · ')}
+                {est.lines.map((l, i) => ({ l, i })).filter(({ l }) => !(l.points?.length > 1)).map(({ l, i }) => (
+                  <span key={i} className="mr-2 inline-flex items-center gap-1"><span className="inline-block w-2.5 h-2.5 rounded-full" style={{ background: LEVEL_COLOR[l.level] || '#333' }} />#{i + 1} {l.label} {l.feet} ft</span>))}
               </div>
             )}
             {est.lines.some((l) => l.points?.length > 1) && <p className="text-[11px] text-muted">Each dot = <b>run #</b> (matches the list below); hover it for the feet. <b>Hide #s</b> to see just the lines. Lines are where Claude thinks each run is. <span style={{ color: LEVEL_COLOR.easy }}>■</span> easy <span style={{ color: LEVEL_COLOR.medium }}>■</span> medium <span style={{ color: LEVEL_COLOR.hard }}>■</span> hard</p>}
@@ -440,19 +505,21 @@ I'm attaching 2 photos of the same house: the clean photo (edit this one) and a 
             <div className="rounded-xl border border-card-border bg-card p-4 space-y-2">
               <p className="text-[11px] font-black uppercase tracking-[0.15em] text-muted">Roofline · {p.total} ft {est.confidence && <span className={est.confidence === 'low' ? 'text-amber-600' : ''}>· {est.confidence} confidence</span>}</p>
               {est.lines.map((l, i) => (
-                <div key={i} className="flex items-center gap-2" onMouseEnter={() => setHot(i)} onMouseLeave={() => setHot(-1)}>
+                <div key={i} className="flex items-center gap-2" onMouseEnter={() => !draw && setHot(i)} onMouseLeave={() => !draw && setHot(-1)}>
                   <span className="w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-[11px] font-black text-white" style={{ background: LEVEL_COLOR[l.level] || '#333' }}>{i + 1}</span>
                   <input className={`${field} !w-auto min-w-0 flex-1`} value={l.label} onChange={(e) => editLine(i, { label: e.target.value })} />
                   <input className={`${field} !w-16 shrink-0 text-right`} inputMode="numeric" value={l.feet} onChange={(e) => editLine(i, { feet: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
                   <span className="text-xs text-muted">ft</span>
                   <select className={`${field} !w-24 shrink-0`} value={l.level} onChange={(e) => editLine(i, { level: e.target.value })}>{LEVELS.map((x) => <option key={x}>{x}</option>)}</select>
+                  <button onClick={() => editLine(i, { dormer: !isDormer(l) })} title="Dormer? Their page shows a price without the dormers too" className={`shrink-0 rounded-md px-2 py-1 text-xs font-bold cursor-pointer ${isDormer(l) ? 'bg-violet-600 text-white' : 'bg-surface-alt text-muted'}`}>Dormer</button>
+                  {imgs.photo && !(l.points?.length > 1) && <button onClick={() => { setEst((e) => ({ ...e, drawInto: i })); setDrawLevel(l.level || 'easy'); setPts([]); setHot(-1); setDraw(true); photoBox.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} title="Draw this run on the photo" className={`shrink-0 rounded-md px-2 py-1 text-xs font-bold cursor-pointer ${draw && est.drawInto === i ? 'bg-sky-600 text-white' : 'bg-sky-500/15 text-sky-700 dark:text-sky-400'}`}>✏️ Draw</button>}
                   <span className="w-16 shrink-0 text-right text-sm font-bold text-primary tabular-nums">{money((Number(l.feet) || 0) * Number(rate[l.level] || 0))}</span>
                   <button onClick={() => setEst((e) => ({ ...e, lines: e.lines.filter((_, j) => j !== i) }))} className="p-1.5 text-muted hover:text-rose-500 cursor-pointer"><Trash2 size={14} /></button>
                 </div>
               ))}
               <div className="flex items-center justify-between gap-2 border-t border-card-border pt-2">
                 <button onClick={() => setEst((e) => ({ ...e, lines: [...e.lines, { label: 'Extra run', feet: 20, level: 'easy' }] }))} className="text-sm font-semibold text-sky-600 dark:text-sky-400 cursor-pointer">+ Add a run</button>
-                <p className="text-sm font-black text-primary tabular-nums">{p.total} ft · Total {money(p.est)}{p.est > p.feet.easy * rate.easy + p.feet.medium * rate.medium + p.feet.hard * rate.hard ? ` (${money(rate.minimum)} min)` : ''} <span className="font-semibold text-muted">· they see {money(p.low)}–{money(p.high)}</span></p>
+                <p className="text-sm font-black text-primary tabular-nums">{p.total} ft · Total {money(p.est)}{p.est > p.feet.easy * rate.easy + p.feet.medium * rate.medium + p.feet.hard * rate.hard ? ` (${money(rate.minimum)} min)` : ''} <span className="font-semibold text-muted">· they see {money(p.low)}–{money(p.high)}{noDorm ? ` · without dormers ${money(noDorm.low)}–${money(noDorm.high)}` : ''}</span></p>
               </div>
               {est.notes && <p className="text-xs text-muted italic">{est.notes}</p>}
             </div>

@@ -834,6 +834,7 @@ async function handleEstimatePage(req, res) {
             ${ba ? baHtml : pics}
             <p class="hje-eyebrow" style="margin-top:18px!important">Your rough estimate</p>
             <p class="hje-price">${money(e.low)} – ${money(e.high)}</p>
+            ${e.noDorm?.low ? `<p class="hje-nodorm">Want to skip the dormers? <b>${money(e.noDorm.low)} – ${money(e.noDorm.high)}</b> without them</p>` : ''}
             <p class="hje-rough">From a photo, not an exact quote, so it could be off. It all comes down to exact measurements: at your free consultation we measure your roof and plan your exact design and price to the foot.</p>
             <div class="hje-3y"><div class="hje-3y-row"><span class="hje-3y-l">3-year plan <em>Save 10%</em></span><span class="hje-3y-p">${money(Math.round(e.low * 90) / 100)} – ${money(Math.round(e.high * 90) / 100)}<small>/season</small></span></div><p class="hje-3y-n">Price locked 3 Christmases. Cancel early? Just pay back the discount you&#8217;ve used.</p></div>
             <p class="hje-card-h hje-sub">Everything included</p>
@@ -860,6 +861,8 @@ async function handleEstimatePage(req, res) {
     .hje-pic img{box-shadow:0 10px 40px rgba(0,0,0,.5)}
     .hje-pic img{width:100%;display:block;border-radius:14px}
     .hje-pic figure{position:relative;margin:0}
+    #quote .hje-nodorm{color:#f6f3ee;opacity:.85;font-size:14px;line-height:1.4;margin:-4px auto 10px!important;text-align:center}
+    #quote .hje-nodorm b{color:#fff;font-weight:800}
     #quote .hje-rough{display:block;background:none;border:0;color:#f6f3ee;opacity:.6;font-weight:500;font-size:12.5px;line-height:1.45;max-width:380px;padding:0;margin:0 auto!important}
     #quote .hje-incl li::before{content:'✓'!important;display:block!important;position:absolute;left:0;top:0;color:#00DF00;font-weight:900;background:none!important;width:auto!important;height:auto!important}
     #quote .hje-incl li::after{display:none!important}

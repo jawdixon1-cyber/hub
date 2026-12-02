@@ -52,6 +52,7 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: 'ANTHROPIC_API_KEY is not set on the Hub server.' });
   }
 
+  if (req.body?.mode === 'estimate' && Array.isArray(req.body?.drawn)) return measureDrawn(req, res);
   if (req.body?.mode === 'estimate') return estimateFromPhoto(req, res);
 
   const angles = Array.isArray(req.body?.angles) ? req.body.angles : [];
@@ -168,5 +169,52 @@ Light the full standard roofline even if the photo has dots or lines drawn on it
   } catch (err) {
     if (err instanceof Anthropic.APIError) return res.status(502).json({ error: `Claude API error ${err.status}: ${err.message}` });
     return res.status(500).json({ error: err.message || 'Something went wrong reading the photo.' });
+  }
+}
+
+// ── Jude drew the runs himself: Claude only measures each numbered line (feet + label + level) ──
+const DRAWN_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['lines', 'notes', 'confidence'],
+  properties: {
+    lines: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['n', 'label', 'feet', 'level', 'reason'], properties: {
+      n: { type: 'integer', description: 'The number of the drawn line (1-based), same as on the photo' },
+      label: { type: 'string', description: 'Short name, e.g. "Front 1st-story gutter"' },
+      feet: { type: 'number', description: 'Estimated real length of this drawn line in feet, whole number' },
+      level: { type: 'string', enum: ['easy', 'medium', 'hard'] },
+      reason: { type: 'string', description: 'One short sentence: what you sized it against' },
+    } } },
+    notes: { type: 'string' }, confidence: { type: 'string', enum: ['low', 'medium', 'high'] },
+  },
+};
+async function measureDrawn(req, res) {
+  const photo = imageBlock(req.body?.photo);
+  const drawn = req.body.drawn.slice(0, 40).filter((d) => Array.isArray(d.points) && d.points.length > 1);
+  if (!photo || !drawn.length) return res.status(400).json({ error: 'Draw at least one line on the photo first.' });
+  const list = drawn.map((d, i) => `Line ${i + 1}: ${d.points.map((q) => `(${Math.round(q.x)},${Math.round(q.y)})`).join(' → ')}${d.level ? ` · owner rated it ${d.level}` : ''}`).join('\n');
+  const client = new Anthropic();
+  try {
+    const response = await client.beta.messages.create({
+      model: 'claude-opus-5-5', max_tokens: 6000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+      output_config: { effort: 'high', format: { type: 'json_schema', schema: DRAWN_SCHEMA } },
+      messages: [{ role: 'user', content: [photo, { type: 'text', text: `The business owner drew exactly where Christmas lights go on this house: each numbered colored line on the photo is one run of lights (the number sits at its middle). Do NOT add, remove or move lines. For EACH numbered line, estimate its real length in feet.
+
+The photo also has a magenta measuring grid (0-1000 on both axes, top-left = 0,0). The lines' exact points in that grid:
+${list}
+
+Size each line against things of known size: a 1-car garage door is about 9 ft wide and a 2-car door 16 ft, a front door about 3 ft wide and 7 ft tall, a story is about 9-10 ft, a standard window about 3 ft wide. A slanted line (gable rake, hip) is longer than its flat width: account for the roof pitch. Lines farther back are foreshortened; correct for perspective. Round to whole feet.
+
+Give each line a short label and a level. If the owner rated a line, keep their rating unless it's clearly wrong.
+
+${RULES}
+
+Return one entry per numbered line, in order. Never mention prices.` }] }],
+    });
+    if (response.stop_reason === 'refusal') return res.status(422).json({ error: 'Claude declined to read this photo.' });
+    const text = response.content.find((b) => b.type === 'text')?.text;
+    if (!text) return res.status(502).json({ error: 'No answer came back. Try again.' });
+    return res.status(200).json(JSON.parse(text));
+  } catch (err) {
+    if (err instanceof Anthropic.APIError) return res.status(502).json({ error: `Claude API error ${err.status}: ${err.message}` });
+    return res.status(500).json({ error: err.message || 'Something went wrong measuring the lines.' });
   }
 }
