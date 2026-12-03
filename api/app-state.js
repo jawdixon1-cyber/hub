@@ -392,6 +392,18 @@ async function handleLightsEstimate(req, res) {
       ? { ...prev, count: prev.count || 0, mine: (prev.mine || 0) + 1, list: [...(prev.list || []), { at: now, device, ...extra, me: true }].slice(-50) }
       : { ...prev, count: (prev.count || 0) + 1, first: prev.first || now, last: now, list: [...(prev.list || []), { at: now, device, ...extra }].slice(-50) };
     await db.from('app_state').upsert({ key: viewsKey, value, ...(row.org_id ? { org_id: row.org_id } : {}) }, { onConflict: 'key' });
+    // Ping Jude's phone when the client (not Jude) opens their Christmas lights rough estimate.
+    if (!me && viewsKey.startsWith('le-views:')) {
+      try {
+        const { isAgentOn, logAgent } = await import('../lib/agents.js');
+        if (await isAgentOn('estimate-alerts')) {
+          const name = String(e.client || 'A lead').trim();
+          logAgent('estimate-alerts', true, `${name} opened their lights estimate`);
+          const { sendPush } = await import('../lib/push.js');
+          await sendPush({ title: `👀 ${name.split(' ')[0]} opened their lights estimate`, body: `${name} · $${e.low}–$${e.high}${prev.count ? ` · opened ${prev.count + 1}×` : ''}`, url: '/lights-estimate', tag: `le-view-${token}` });
+        }
+      } catch { /* push is best effort */ }
+    }
     return res.json({ ok: true });
   }
   if (!row.key.startsWith('le-meta:')) return res.status(404).json({ error: 'Not found' });
@@ -2037,6 +2049,7 @@ ${lightsSeason ? lights + rest : rest + lights}
       return handleLightsForm(req, res);
     }
     // Website quote form (heyjudeslawncare.com/quote) + its photos.
+    if (req.query.key === 'meta-leads') { const { handleMetaLeadsWebhook } = await import('../lib/metaLeads.js'); return handleMetaLeadsWebhook(req, res); }
     if (req.query.key === 'quote-form') { const { handleQuoteForm } = await import('../lib/quoteForm.js'); return handleQuoteForm(req, res); }
     if (req.query.key === 'quote-img') { const { handleQuoteImg } = await import('../lib/quoteForm.js'); return handleQuoteImg(req, res); }
     // Lights price-range estimate (no login): /estimate/:token.

@@ -7,5 +7,7 @@ export default async function handler(req, res) {
   for (const a of AGENTS.filter((x) => x.run && !x.manual)) out[a.id] = (await isAgentOn(a.id)) ? await runAgent(a.id, 'cron') : 'off';
   // Backup for scheduled social posts (the Social page also posts them while it's open).
   out.social = await import('../../lib/social.js').then((S) => S.processDue()).then((r) => r.ran).catch((e) => e.message);
+  // Backup for Facebook form leads the webhook missed.
+  out.fbLeads = await import('../../lib/metaLeads.js').then((M) => M.sweepLeads()).then((r) => r.length).catch((e) => e.message);
   return res.json(out);
 }

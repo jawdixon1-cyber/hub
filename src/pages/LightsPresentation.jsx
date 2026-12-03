@@ -405,6 +405,12 @@ export default function LightsPresentation({ share = false }) {
                     <div key={label} className="rounded-2xl border-2 p-7" style={{ borderColor: `${color}99`, background: `${color}14` }}>
                       <p className="text-sm font-bold uppercase tracking-[0.15em]" style={{ color }}>{icon} {label}</p>
                       <p className="text-4xl sm:text-5xl font-extrabold mt-2 leading-tight">{day || 'To be scheduled'}</p>
+                      {label === 'Install' && day && (
+                        <div className="mt-4 space-y-2">
+                          <span className="inline-block rounded-full px-3 py-1 text-xs font-extrabold uppercase tracking-wide text-white" style={{ background: '#B3121F' }}>⚡ Our soonest open spot</span>
+                          <p className="text-white/80 text-[15px] leading-snug"><b className="text-[#ffcf6b]">This is the earliest we can get you lit.</b> Spots fill fast before Christmas and this one isn’t held until you book. Lock it in today so you don’t get pushed later.</p>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -415,7 +421,7 @@ export default function LightsPresentation({ share = false }) {
             <section className="space-y-6">
               <div className="text-center">
                 <h2 className="text-4xl sm:text-5xl font-extrabold">What’s included.</h2>
-                <p className="text-white/60 mt-2">Not every Christmas light company does the same job. Here’s the difference.</p>
+                <p className="text-white/60 mt-2">Not every Christmas light company does the same job. <b className="text-white">With us, you don’t lift a finger.</b></p>
               </div>
               <div className="max-w-[820px] mx-auto">
                 <table className="w-full border-separate border-spacing-0 text-[13px] sm:text-[15px]">
@@ -424,9 +430,10 @@ export default function LightsPresentation({ share = false }) {
                       <th className="w-[38%]" />
                       <th className="w-[20.6%] px-1 py-3 align-bottom font-extrabold text-white/55">Just hung</th>
                       <th className="w-[20.6%] px-1 py-3 align-bottom font-extrabold">Full service</th>
-                      <th className="w-[20.6%] px-1 py-3 align-bottom rounded-t-2xl border-x-2 border-t-2" style={{ borderColor: GREEN, background: `${GREEN}12` }}>
-                        <img src="/holiday-logo.png" alt="Hey Jude's" className="h-7 sm:h-9 w-auto mx-auto mb-1.5" />
-                        <small className="block text-[10px] tracking-[0.14em] uppercase font-bold" style={{ color: GREEN }}>Full service, plus</small>
+                      <th className="relative w-[20.6%] px-1 pt-7 pb-3 align-bottom rounded-t-2xl border-x-2 border-t-2" style={{ borderColor: GREEN, background: `linear-gradient(180deg, ${GREEN}38, ${GREEN}14)`, boxShadow: `0 -10px 40px ${GREEN}40` }}>
+                        <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-1 text-[10px] sm:text-[11px] font-black uppercase tracking-[0.12em] text-white shadow-lg animate-pulse" style={{ background: '#B3121F' }}>★ Everything done for you</span>
+                        <img src="/holiday-logo.png" alt="Hey Jude's" className="h-9 sm:h-12 w-auto mx-auto mb-1.5 drop-shadow-[0_0_12px_rgba(255,255,255,.35)]" />
+                        <small className="block text-[10px] sm:text-[11px] tracking-[0.14em] uppercase font-black" style={{ color: GREEN }}>Full service, plus</small>
                       </th>
                     </tr>
                   </thead>
@@ -446,7 +453,7 @@ export default function LightsPresentation({ share = false }) {
                           </th>
                           <td className="text-center py-2.5 border-b border-white/[.07] opacity-55">{mark(hung)}</td>
                           <td className="text-center py-2.5 border-b border-white/[.07]">{mark(full)}</td>
-                          <td className={`text-center py-2.5 border-x-2 ${last ? 'border-b-2 rounded-b-2xl' : 'border-b border-b-white/[.07]'}`} style={{ borderLeftColor: GREEN, borderRightColor: GREEN, ...(last ? { borderBottomColor: GREEN } : {}), background: `${GREEN}12` }}>{mark(1)}</td>
+                          <td className={`text-center py-2.5 border-x-2 ${last ? 'border-b-2 rounded-b-2xl' : 'border-b border-b-white/[.07]'}`} style={{ borderLeftColor: GREEN, borderRightColor: GREEN, ...(last ? { borderBottomColor: GREEN, boxShadow: `0 14px 40px ${GREEN}40` } : {}), background: `${GREEN}1c` }}><span className="inline-flex w-7 h-7 sm:w-8 sm:h-8 items-center justify-center rounded-full font-black text-black text-base sm:text-lg" style={{ background: GREEN, boxShadow: `0 0 14px ${GREEN}aa` }}>✓</span></td>
                         </tr>
                       );
                     })}
