@@ -13,6 +13,7 @@ import LightsPairs from '../components/LightsPairs';
 import { DESIGNS } from '../lib/lightsDesigns';
 import { kindOf } from '../lib/lightsMaterials';
 import JobberClientPicker from '../components/JobberClientPicker';
+import LightsBushQuote from '../components/LightsBushQuote';
 import LightsMoney from '../components/LightsMoney';
 import LightsEstimate from './LightsEstimate';
 import LightsBusiness, { QuoteMaterialsCard } from '../components/LightsBusiness';
@@ -215,6 +216,7 @@ export default function LightsQuoter() {
   // Main views: all quotes (default), one quote, supplies
   const [view, setView] = useState(() => params.get('view') || (params.get('q') ? 'quote' : 'jobs'));
   const [editing, setEditing] = useState(() => !!params.get('q')); // Quotes tab: gallery vs one open quote
+  const [newPick, setNewPick] = useState(false); // New quote → "Roofline or Bushes?"
   const [wstep, setWstep] = useState(() => { const st = (params.get('q') && Math.min(14, Math.max(1, Number(params.get('step')) || 1))) || 1; return st === 8 ? 9 : st; }); // quote wizard step; a reload stays on it (?step=)
   // Each step remembers where you were scrolled: switching Plan ↔ Measure lands you back on the same spot.
   const stepScroll = useRef({});
@@ -590,9 +592,23 @@ export default function LightsQuoter() {
 
       {view === 'estimate' && <LightsEstimate />}
       {view === 'money' && <LightsMoney />}
-      {view !== 'quote' && view !== 'estimate' && view !== 'money' && (
+      {view === 'bushes' && <LightsBushQuote onBack={() => setView('quote')} />}
+      {newPick && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setNewPick(false)}>
+          <div className="w-full max-w-md rounded-2xl bg-card border border-border-default p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
+            <p className="text-lg font-black text-primary">What's this quote for?</p>
+            <button onClick={() => { setNewPick(false); reset(); setView('quote'); setEditing(true); }} className="w-full text-left rounded-xl border border-border-strong hover:border-brand p-4 cursor-pointer">
+              <p className="font-bold text-primary">🏠 Roofline</p><p className="text-sm text-muted">The full quote — roofline, then add-ons (bushes, trees, garland…)</p>
+            </button>
+            <button onClick={() => { setNewPick(false); setView('bushes'); }} className="w-full text-left rounded-xl border border-border-strong hover:border-brand p-4 cursor-pointer">
+              <p className="font-bold text-primary">🌿 Bushes only</p><p className="text-sm text-muted">Measure the bushes, pick spacing options, mockup each one</p>
+            </button>
+          </div>
+        </div>
+      )}
+      {view !== 'quote' && view !== 'estimate' && view !== 'money' && view !== 'bushes' && (
         <>
-          <LightsBusiness view={view} onNew={view === 'quotes' ? () => { reset(); setView('quote'); setEditing(true); } : null} onOpen={(id, step, name) => { setView('quote'); setEditing(true); openQuote(id, name).then(() => { if (step) setWstep(step); }); }} />
+          <LightsBusiness view={view} onNew={view === 'quotes' ? () => setNewPick(true) : null} onOpen={(id, step, name) => { setView('quote'); setEditing(true); openQuote(id, name).then(() => { if (step) setWstep(step); }); }} />
         </>
       )}
 
@@ -738,7 +754,7 @@ export default function LightsQuoter() {
             <div className="hidden sm:grid grid-cols-[minmax(0,2fr)_80px_110px_60px_60px_44px_70px_150px_36px] gap-3 px-4 py-2 border-b border-border-subtle text-[10px] font-bold uppercase tracking-wide text-muted">
               <span>Client</span><span className="text-right">Total</span><span className="text-right">Roofline</span><span className="text-right">Feet</span><span className="text-right">$/ft</span><span>Term</span><span className="text-right">Add-ons</span><span>Status</span><span />
             </div>
-            <button onClick={() => { reset(); setEditing(true); }} className="w-full flex items-center gap-2 px-4 py-2.5 border-b border-border-subtle text-sm font-semibold text-brand-text hover:bg-surface-alt cursor-pointer"><Plus size={14} /> New quote</button>
+            <button onClick={() => setNewPick(true)} className="w-full flex items-center gap-2 px-4 py-2.5 border-b border-border-subtle text-sm font-semibold text-brand-text hover:bg-surface-alt cursor-pointer"><Plus size={14} /> New quote</button>
             {rows.map((sq0) => {
               const { deal, sq, st0, sold, ft, yrs, planPrice, addonsPrice } = rowNums(sq0);
               return (
@@ -887,7 +903,7 @@ export default function LightsQuoter() {
       {view === 'quote' && !editing && qView === 'gallery' && (
         <div className="grid gap-4 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
           <button
-            onClick={() => { reset(); setEditing(true); }}
+            onClick={() => setNewPick(true)}
             className="aspect-[4/3] rounded-xl border-2 border-dashed border-border-strong hover:border-border-brand flex flex-col items-center justify-center gap-1 text-secondary hover:text-primary cursor-pointer"
           >
             <Plus size={22} /> <span className="text-sm font-semibold">New quote</span>

@@ -3344,6 +3344,73 @@ async function handleLightsQuoteCreate(req, res) {
   return res.status(r.status).json(r.body);
 }
 
+// POST /api/jobber-data?action=bush-quote-create (owner): a bushes + garland-only lights quote → Jobber DRAFT.
+// Body: { clientId, color, bushes: [{ h, around }], options: [{ name, spacing }], perStrand, garlandFt, perPiece, garlandWhere }
+// Each spacing option = one OPTIONAL line item (client picks one in Jobber). Math matches LightsBushQuote.jsx:
+// rows = ceil(height in ÷ spacing), feet = rows × around, strands = ceil(feet ÷ 24) (min 1 per bush).
+export const BUSH_STRAND_FT = 24;
+export function bushOptionMath(bushes, spacing) {
+  const n = (v) => Math.max(0, Number(v) || 0);
+  const s = n(spacing) || 8;
+  const per = bushes.map((x) => { const rows = Math.max(1, Math.ceil((n(x.h) * 12) / s)); const ft = rows * n(x.around) * (x.cone ? 0.5 : 1); return { rows, ft, strands: Math.max(1, Math.ceil(ft / BUSH_STRAND_FT)) }; });
+  return { per, strands: per.reduce((t, x) => t + x.strands, 0), ft: per.reduce((t, x) => t + x.ft, 0) };
+}
+export function bushQuoteMath(b) {
+  const n = (v) => Math.max(0, Number(v) || 0);
+  const perStrand = n(b.perStrand) || 40;
+  const perPiece = n(b.perPiece) || 180;
+  const bushes = (Array.isArray(b.bushes) ? b.bushes : []).filter((x) => n(x.h) && n(x.around)).slice(0, 60).map((x) => ({ h: n(x.h), around: n(x.around), cone: !!x.cone }));
+  const options = (Array.isArray(b.options) ? b.options : []).filter((o) => n(o.spacing)).slice(0, 4)
+    .map((o) => { const m = bushOptionMath(bushes, o.spacing); return { name: String(o.name || '').slice(0, 40), spacing: n(o.spacing), ...m, price: m.strands * perStrand }; });
+  const pieces = Math.ceil(n(b.garlandFt) / 9);
+  return { bushes, options: bushes.length ? options : [], perStrand, pieces, perPiece, garlandPrice: pieces * perPiece, garlandFt: n(b.garlandFt) };
+}
+
+async function handleBushQuoteCreate(req, res) {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
+  const db = getSupabaseAdmin();
+  const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  const { data: who } = token ? await db.auth.getUser(token) : { data: null };
+  if (who?.user?.user_metadata?.role !== 'owner') return res.status(401).json({ error: 'Log in to the Hub as the owner first.' });
+  const b = req.body || {};
+  if (!b.clientId) return res.status(400).json({ error: 'Pick the client first.' });
+  const m = bushQuoteMath(b);
+  if (!m.options.length && !m.pieces) return res.status(400).json({ error: 'Add at least one bush or some garland.' });
+  const color = LQ_COLORS[b.color] || 'Warm White';
+  const c = await jobberQuery(`query($id: EncodedId!) { client(id: $id) { properties { id } requests(first: 10) { nodes { id title requestStatus } } } }`, { id: b.clientId });
+  const prop = c?.client?.properties?.[0];
+  if (!prop) return res.status(400).json({ error: 'That Jobber client has no property — add their address in Jobber first.' });
+  const req0 = (c.client.requests?.nodes || []).find((r) => /light|christmas|holiday|bush|garland/i.test(r.title || '') && !/converted|archived/i.test(r.requestStatus || ''));
+  const sizes = m.bushes.map((x) => `${x.h} ft tall × ${x.around} ft around${x.cone ? ' (cone)' : ''}`).join(', ');
+  const looks = (s) => (s >= 10 ? 'Light, classic wrap' : s >= 6 ? 'Fuller wrap, even glow' : 'Dense wrap — the whole bush glows');
+  const baseLines = [
+    ...(m.pieces ? [{
+      name: `Lit Garland — ${m.garlandFt} ft`, productOrServiceId: LQ_PRODUCTS.garland, saveToProductsAndServices: false, quantity: 1, unitPrice: m.garlandPrice,
+      description: ['- Commercial-grade 14-inch evergreen garland, pre-lit with LED mini lights', `- ${String(b.garlandWhere || 'Wrapped on the railing').slice(0, 200)}`, '- Includes installation, in-season maintenance, takedown and storage'].join('\n'),
+    }] : []),
+    { name: 'Holiday Display - Seasonal Rental', productOrServiceId: LQ_PRODUCTS.term1, saveToProductsAndServices: false, quantity: 1, unitPrice: 0 },
+  ];
+  const r = await jobberQuery(`mutation($a: QuoteCreateAttributes!) { quoteCreate(attributes: $a) { quote { id quoteNumber jobberWebUri } userErrors { message } } }`, { a: {
+    clientId: b.clientId, propertyId: prop.id, ...(req0 ? { requestId: req0.id } : {}),
+    title: m.pieces && m.options.length ? '🎄 Bush & Garland Lighting' : m.pieces ? '🎄 Garland Lighting' : '🎄 Bush Lighting',
+    message: LQ_MESSAGE, lineItems: baseLines, deposit: { rate: 50, type: 'Percent' },
+  } });
+  const q = r?.quoteCreate?.quote;
+  if (!q) return res.status(400).json({ error: (r?.quoteCreate?.userErrors || []).map((e) => e.message).join('; ') || 'Jobber did not create the quote' });
+  // Spacing options → optional line items (client picks one).
+  const optLines = m.options.map((o) => ({
+    name: `${o.name ? `${o.name} — ` : ''}Bush Lighting, ${o.spacing}" spacing (${m.bushes.length} bush${m.bushes.length === 1 ? '' : 'es'})`,
+    description: [`- ${looks(o.spacing)}: rows of lights about ${o.spacing} inches apart, top to bottom`, '- Commercial-grade, energy-efficient LED mini lights', `- Bushes: ${sizes}`, `- Bulb color: ${color}`, '- Includes installation, in-season maintenance, takedown and storage', '- Pick ONE bush option'].join('\n'),
+    quantity: 1, unitPrice: o.price, totalPrice: o.price, optional: m.options.length > 1, saveToProductsAndServices: false, productOrServiceId: LQ_PRODUCTS.bushes,
+  }));
+  if (optLines.length) {
+    const d = await jobberQuery('mutation($id: EncodedId!, $li: [QuoteCreateLineItemAttributes!]!) { quoteCreateLineItems(quoteId: $id, lineItems: $li) { createdLineItems { id } userErrors { message } } }', { id: q.id, li: optLines });
+    const e = (d?.quoteCreateLineItems?.userErrors || []).map((x) => x.message).join('; ');
+    if (e) return res.status(400).json({ error: `Quote #${q.quoteNumber} was made, but the bush options failed: ${e}` });
+  }
+  return res.json({ quoteNumber: q.quoteNumber, url: q.jobberWebUri, ...m });
+}
+
 // Their mockups + the picked add-ons' photos, attached to a note on the Jobber quote
 // (Jobber's API can't put pictures on line items; in Jobber's Send screen, tick the note's attachments).
 // Public picture links = the same ones their exact-price page uses (needs the quote's presentToken).
@@ -3479,6 +3546,7 @@ export default async function handler(req, res) {
     if (action === 'lights-job-summary') return handleLightsJobSummary(req, res);
     if (action === 'lights-job-expense') return handleLightsJobExpense(req, res);
     if (action === 'lights-quote-create') return handleLightsQuoteCreate(req, res);
+    if (action === 'bush-quote-create') return handleBushQuoteCreate(req, res);
     if (action === 'lights-quote-preview') return handleLightsQuotePreview(req, res);
     return res.status(400).json({ error: 'action param required: status | crew-status | clients | labor | ytd-revenue' });
   } catch (err) {

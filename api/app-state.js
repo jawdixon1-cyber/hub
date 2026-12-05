@@ -5,6 +5,7 @@ import { getSupabaseAdmin } from '../lib/supabaseAdmin.js';
 import { lqPriceParts, createLqJobberQuote } from './jobber-data.js';
 import { promises as dns } from 'dns';
 import ghlHandler from '../lib/ghlHandler.js';
+import handleBushPresent, { bushStepCard } from '../lib/bushPresent.js';
 
 // ── Email MX validation ──
 async function validateEmail(email) {
@@ -758,6 +759,103 @@ fetch('/api/app-state?key=range-page&token='+encodeURIComponent(T),{method:'POST
   return res.status(200).send(html);
 }
 
+// Step-card styles of the exact-price quote page (also used by the bushes-only quote).
+const LQ_STEP_CSS = `    #quote .hje-yrs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0 6px}
+    #quote .hje-yrs button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 6px;border-radius:14px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.04);color:#f6f3ee;cursor:pointer;font-family:Poppins,system-ui,sans-serif}
+    #quote .hje-yrs button b{font-size:14px}
+    #quote .hje-yrs button em{font-style:normal;font-size:11px;font-weight:800;color:#5fe03a}
+    #quote .hje-yrs button .hje-yp{font-size:12px;opacity:.75}
+    #quote .hje-pick{font-size:12px!important;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.6;margin:14px 0 0!important;text-align:center}
+    #quote .hje-yrs button{position:relative;padding-top:30px!important}
+    #quote .hje-radio{position:absolute;top:9px;left:50%;margin-left:-8px;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.45)}
+    #quote .hje-yrs button.on .hje-radio{border-color:#5fe03a;background:#5fe03a;box-shadow:inset 0 0 0 3px #10140f}
+    #quote .hje-yrs button.on{border-color:#5fe03a;background:rgba(95,224,58,.12);box-shadow:0 0 0 1px #5fe03a inset}
+    #quote .hje-adds{display:flex;flex-direction:column;gap:8px;max-width:480px;margin:0 auto 6px;text-align:left}
+    #quote .hje-adds label{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.12);cursor:pointer}
+    #quote .hje-adds input{width:20px;height:20px;accent-color:#5fe03a;flex:none}
+    #quote .hje-adds img{width:56px;height:56px;object-fit:cover;border-radius:10px;flex:none;background:#fff}
+    #quote .hje-adds span{flex:1;display:flex;flex-direction:column;font-size:14px;line-height:1.25}
+    #quote .hje-adds small{font-size:12px;opacity:.65}
+    #quote .hje-adds i{font-style:normal;font-weight:800;font-size:14px;white-space:nowrap}
+    #quote .hje-gifts{margin:10px auto 0;max-width:480px}
+    #quote .hje-gifts p{margin:4px 0!important;font-size:14px;font-weight:700;color:#ffcf6b}
+    #quote .hje-when{margin:22px auto 4px;max-width:460px;padding-top:18px;border-top:1px solid rgba(255,255,255,.1)}
+    #quote .hje-when .hje-eyebrow{margin:0 0 10px!important}
+    #quote .hje-dates{list-style:none;padding:0;margin:0!important;display:flex;align-items:stretch;justify-content:center;gap:8px}
+    #quote .hje-dates li{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:12px 8px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1)}
+    #quote .hje-dates li.hje-arrow{flex:none;background:none;border:0;padding:0;justify-content:center;font-size:18px;opacity:.5}
+    #quote .hje-dates em{font-style:normal;font-size:20px;line-height:1}
+    #quote .hje-dates b{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.65;margin-top:4px}
+    #quote .hje-dates span{font-size:17px;font-weight:800;color:#f6f3ee}
+    #quote .hje-lqcard .hje-trust{margin-top:16px!important}
+    #quote .hje-hold{margin:10px auto 0!important;font-size:12.5px!important;line-height:1.45;color:#f6f3ee;opacity:.65;text-align:center}
+    #quote .hje-hold b{color:#ffcf6b}
+    #quote .hje-lqsub{margin:2px auto 0!important;text-align:center!important;max-width:380px}
+    #quote .hje-lqsec{margin:22px 0 0;padding-top:20px;border-top:1px solid rgba(255,255,255,.1)}
+    #quote .hje-lqsec h3{font-weight:900;font-size:20px;margin:0 0 4px!important;color:#f6f3ee}
+    #quote .hje-lqsec>p{font-size:13px!important;opacity:.7;margin:0 0 12px!important}
+    #quote .hje-plan{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    #quote .hje-lqcard{padding:22px 16px!important}
+    #quote .hje-loading{display:flex;flex-direction:column;align-items:center;gap:6px;padding:40px 10px}
+    #quote .hje-loading b{font-size:17px}
+    #quote .hje-loading small{font-size:13px;opacity:.65}
+    #quote .hje-spin{width:34px;height:34px;border-radius:50%;border:3px solid rgba(255,255,255,.15);border-top-color:#5fe03a;animation:hjespin .8s linear infinite}
+    @keyframes hjespin{to{transform:rotate(360deg)}}
+    #quote .hje-step{display:none!important}
+    #quote .hje-step.on{display:block!important}
+    #quote .hje-bonus{display:grid;gap:8px;max-width:620px;margin:0 auto 14px;text-align:left}
+    #quote .hje-bonus div{padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(255,207,107,.16),rgba(255,207,107,.04));border:1px solid rgba(255,207,107,.45)}
+    #quote .hje-btag{display:inline-block;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#111;background:#ffcf6b;border-radius:999px;padding:2px 8px;margin-bottom:6px}
+    #quote .hje-bonus b{display:block;font-size:16px;color:#fff}
+    #quote .hje-bonus small{display:block;font-size:12.5px;opacity:.75;margin-top:2px;line-height:1.4}
+    #quote .hje-incl-big{grid-template-columns:1fr 1fr!important;max-width:620px!important;gap:12px!important}
+    #quote .hje-incl-big li{display:flex;gap:10px;align-items:flex-start;padding:12px!important;border-radius:14px;background:rgba(255,255,255,.05);text-align:left}
+    #quote .hje-incl-big li::before{display:none!important}
+    #quote .hje-incl-big li>span{font-size:22px;line-height:1}
+    #quote .hje-incl-big b{display:block;font-size:15px}
+    #quote .hje-incl-big small{display:block;font-size:12px;font-weight:500;opacity:.7;margin-top:2px;line-height:1.35}
+    @media (max-width:520px){#quote .hje-incl-big{grid-template-columns:1fr!important;max-width:none!important}}
+    #quote .hje-stepbar{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;max-width:760px;margin:0 auto 14px}
+    #quote .hje-stepbar button{display:flex;align-items:center;justify-content:center;gap:5px;padding:9px 2px;white-space:nowrap;border-radius:999px;border:1px solid rgba(255,255,255,.15);background:transparent;color:#f6f3ee;opacity:.6;font:700 13px Poppins,system-ui,sans-serif;cursor:pointer}
+    #quote .hje-stepbar i{font-style:normal;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.15);font-size:11px}
+    #quote .hje-stepbar button.on{opacity:1;border-color:#5fe03a;background:rgba(95,224,58,.12)}
+    #quote .hje-stepbar button.on i{background:#5fe03a;color:#111}
+    #quote .hje-stepbar button.done{opacity:.9}
+    #quote .hje-stepbar button.locked{opacity:.3;cursor:not-allowed}
+    @media (max-width:520px){#quote .hje-stepbar{gap:4px}#quote .hje-stepbar button{font-size:11px;gap:3px;padding:8px 1px}#quote .hje-stepbar i{width:17px;height:17px;font-size:10px}}
+    #quote .hje-next{display:block;width:100%;margin:20px 0 0!important;padding:15px!important;border:0;cursor:pointer;font-size:17px}
+    #quote .hje-terms{list-style:none;padding:0;margin:18px auto 0!important;max-width:460px;text-align:left;display:flex;flex-direction:column;gap:8px;padding-top:18px;border-top:1px solid rgba(255,255,255,.1)}
+    #quote .hje-terms li{font-size:13.5px;line-height:1.45;color:#f6f3ee;opacity:.9}
+    #quote .hje-terms b{color:#fff}
+    #quote .hje-lqcard[hidden]{display:none}
+    #quote .hje-lqh{font-weight:900;font-size:26px;line-height:1.15;margin:0 0 6px!important;color:#f6f3ee;text-align:center}
+    #quote #hje-lqplan>div>p{font-size:13px!important;opacity:.7;margin:0 0 10px!important}
+    #quote .hje-key{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 16px;margin:2px 0 14px!important;font-size:13px;font-weight:700;color:#f6f3ee}
+    #quote .hje-key span{display:flex;align-items:center;gap:6px}
+    #quote .hje-key .k-solid{width:26px;height:4px;border-radius:2px;background:#ffcf6b;box-shadow:0 0 0 1px rgba(0,0,0,.6)}
+    #quote .hje-key .k-dot{width:26px;border-top:4px dotted #fff}
+    #quote .hje-key small{display:block;font-weight:500;font-size:11px;opacity:.65}
+    #quote .hje-key i{display:inline-block;width:24px;height:0;vertical-align:middle;margin-right:4px;border-radius:2px}
+    #quote .hje-key b{font-weight:800}
+    #quote .hje-plan figure{position:relative;margin:0;border-radius:12px;overflow:hidden;background:#000;cursor:zoom-in}
+    #quote .hje-plan img{width:100%;display:block}
+    #quote .hje-plan svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+    #quote .hje-plan figcaption{position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.65);color:#fff;font:700 11px Poppins,system-ui,sans-serif;padding:3px 8px;border-radius:999px}
+    @media (max-width:520px){#quote .hje-plan{grid-template-columns:1fr}}
+    #quote .hje-sl{position:relative;border-radius:14px;overflow:hidden;background:#000;touch-action:pan-y;user-select:none;margin-bottom:10px}
+    #quote .hje-sl img{display:block;width:100%;pointer-events:none}
+    #quote .hje-pause{position:absolute;right:10px;bottom:10px;z-index:3;padding:6px 12px;border-radius:999px;border:0;background:rgba(0,0,0,.65);color:#fff;font:700 12px Poppins,system-ui,sans-serif;cursor:pointer}
+    #quote .hje-sl .a{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;clip-path:inset(0 0 0 var(--p,50%))}
+    #quote .hje-sl .bar{position:absolute;top:0;bottom:0;left:var(--p,50%);width:3px;margin-left:-1.5px;background:#fff;box-shadow:0 0 8px rgba(0,0,0,.6)}
+    #quote .hje-sl .bar::after{content:'⟷';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:36px;height:36px;border-radius:50%;background:#fff;color:#111;display:grid;place-items:center;font:700 16px system-ui}
+    #quote .hje-sl span{position:absolute;top:10px;background:rgba(0,0,0,.65);color:#fff;font:700 11px Poppins,system-ui,sans-serif;padding:3px 8px;border-radius:999px}
+    #quote .hje-mats{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;text-align:left}
+    #quote .hje-mats div{display:flex;align-items:center;gap:8px;padding:8px;border-radius:12px;background:rgba(255,255,255,.05);font-size:12px;line-height:1.25}
+    #quote .hje-mats img{width:38px;height:38px;object-fit:contain;border-radius:8px;background:#fff;flex:none}
+    #quote .hje-mats b{display:block;font-size:12px}
+    #quote .hje-mats small{opacity:.65}
+`;
+
 async function handleEstimatePage(req, res) {
   const token = String(req.query.token || '');
   const db = getSupabaseAdmin();
@@ -778,8 +876,12 @@ async function handleEstimatePage(req, res) {
     const { data: jq } = await db.from('app_state').select('value').eq('key', `lq-jq:${lqId}`).maybeSingle();
     lqInfo = { id: lqId, q: lq.value, parts: lqPriceParts(lq.value, baR?.value), previews: [pv?.a, pv?.b, pv?.c].filter((x) => x != null).length, stamp: String(st?.updated_at || ''), accepted: !!jq?.value?.quoteId };
   }
-  if ((!row || row.value?.off) && !lqInfo) return res.status(404).send('<!doctype html><meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:40px;text-align:center">This link is no longer active.</p>');
-  const e = row ? row.value : { client: lqInfo.q.client || lqInfo.q.clientInfo?.name || '', address: lqInfo.q.clientInfo?.address || '', has: {}, lines: [] };
+  // Bushes-only quote (Hub → Bushes quote → Present): same page, their per-bush picker as the quote section.
+  const bq = !row && !lqInfo && okTok
+    ? (await db.from('app_state').select('key, value').like('key', 'bq-meta:%').eq('value->>token', token).maybeSingle()).data : null;
+  if (bq?.value?.off) return res.status(404).send('<!doctype html><meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:40px;text-align:center">This link is no longer active.</p>');
+  if ((!row || row.value?.off) && !lqInfo && !bq) return res.status(404).send('<!doctype html><meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:40px;text-align:center">This link is no longer active.</p>');
+  const e = row ? row.value : bq ? { client: bq.value.client || '', address: '', has: {}, lines: [] } : { client: lqInfo.q.client || lqInfo.q.clientInfo?.name || '', address: lqInfo.q.clientInfo?.address || '', has: {}, lines: [] };
   if (!lightsPageCache.html || Date.now() - lightsPageCache.at > 10 * 60e3) {
     const r = await fetch(`${SITE}/lights/`).catch(() => null);
     const page = r?.ok ? await r.text() : '';
@@ -796,7 +898,13 @@ async function handleEstimatePage(req, res) {
   const mock = img('after') ? 'after' : img('warm') ? 'warm' : img('multi') ? 'multi' : '';
   const looks = mock ? [[mock, 'Mockup of your house']] : [['photo', 'Your roofline']].filter(([k]) => img(k)); // mockup when there is one, else their photo with the lines
   const lqImg = (k) => `/api/app-state?key=lights-present&amp;token=${tok}&amp;img=${encodeURIComponent(k)}&amp;v=${encodeURIComponent(lqInfo?.stamp || '')}`;
-  const heroImg = lqInfo ? lqImg(lqInfo.previews ? 'prev:0' : 'side:0') : img('after') || img('warm') || img('multi') || img('photo'); // mockup across the top when there is one
+  const bqHero = (() => { // their biggest bush, densest look
+    if (!bq) return '';
+    const v = bq.value; const has = new Set(v.imgs || []); const sp = [...(v.options || [])].sort((a, b) => a.spacing - b.spacing).map((o) => o.spacing);
+    for (const s of sp) for (let bi = 0; bi < (v.bushes || []).length; bi++) if (has.has(`${bi}:${s}`)) return `/api/app-state?key=bush-present&amp;token=${encodeURIComponent(token)}&amp;img=${bi}:${s}&amp;v=${encodeURIComponent(v.stamp || '')}`;
+    return '';
+  })();
+  const heroImg = bq ? bqHero : lqInfo ? lqImg(lqInfo.previews ? 'prev:0' : 'side:0') : img('after') || img('warm') || img('multi') || img('photo'); // mockup across the top when there is one
   const first = escHtml(String(e.client || '').trim().split(/\s+/)[0]);
   const street = escHtml(String(e.address || '').split(',')[0].trim());
   const money = (n) => `$${(Number(n) || 0).toLocaleString('en-US', Number.isInteger(Math.round((Number(n) || 0) * 100) / 100) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; // cents only when there are some
@@ -1041,101 +1149,7 @@ async function handleEstimatePage(req, res) {
       .replace(/here&#8217;s your mockup and rough estimate\./g, 'here&#8217;s your Christmas lights quote.')
       .replace('Here&#8217;s your mockup and rough estimate.', 'Here&#8217;s your Christmas lights quote.')
       .replace('<b>Your rough estimate is ready</b><span>Based on a photo of your house · scroll down to see it</span>', '<b>Your quote is ready</b><span>Your exact price · scroll down to see it</span>')
-      .replace('</style>', () => `    #quote .hje-yrs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0 6px}
-    #quote .hje-yrs button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 6px;border-radius:14px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.04);color:#f6f3ee;cursor:pointer;font-family:Poppins,system-ui,sans-serif}
-    #quote .hje-yrs button b{font-size:14px}
-    #quote .hje-yrs button em{font-style:normal;font-size:11px;font-weight:800;color:#5fe03a}
-    #quote .hje-yrs button .hje-yp{font-size:12px;opacity:.75}
-    #quote .hje-pick{font-size:12px!important;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.6;margin:14px 0 0!important;text-align:center}
-    #quote .hje-yrs button{position:relative;padding-top:30px!important}
-    #quote .hje-radio{position:absolute;top:9px;left:50%;margin-left:-8px;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.45)}
-    #quote .hje-yrs button.on .hje-radio{border-color:#5fe03a;background:#5fe03a;box-shadow:inset 0 0 0 3px #10140f}
-    #quote .hje-yrs button.on{border-color:#5fe03a;background:rgba(95,224,58,.12);box-shadow:0 0 0 1px #5fe03a inset}
-    #quote .hje-adds{display:flex;flex-direction:column;gap:8px;max-width:480px;margin:0 auto 6px;text-align:left}
-    #quote .hje-adds label{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.12);cursor:pointer}
-    #quote .hje-adds input{width:20px;height:20px;accent-color:#5fe03a;flex:none}
-    #quote .hje-adds img{width:56px;height:56px;object-fit:cover;border-radius:10px;flex:none;background:#fff}
-    #quote .hje-adds span{flex:1;display:flex;flex-direction:column;font-size:14px;line-height:1.25}
-    #quote .hje-adds small{font-size:12px;opacity:.65}
-    #quote .hje-adds i{font-style:normal;font-weight:800;font-size:14px;white-space:nowrap}
-    #quote .hje-gifts{margin:10px auto 0;max-width:480px}
-    #quote .hje-gifts p{margin:4px 0!important;font-size:14px;font-weight:700;color:#ffcf6b}
-    #quote .hje-when{margin:22px auto 4px;max-width:460px;padding-top:18px;border-top:1px solid rgba(255,255,255,.1)}
-    #quote .hje-when .hje-eyebrow{margin:0 0 10px!important}
-    #quote .hje-dates{list-style:none;padding:0;margin:0!important;display:flex;align-items:stretch;justify-content:center;gap:8px}
-    #quote .hje-dates li{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:12px 8px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1)}
-    #quote .hje-dates li.hje-arrow{flex:none;background:none;border:0;padding:0;justify-content:center;font-size:18px;opacity:.5}
-    #quote .hje-dates em{font-style:normal;font-size:20px;line-height:1}
-    #quote .hje-dates b{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.65;margin-top:4px}
-    #quote .hje-dates span{font-size:17px;font-weight:800;color:#f6f3ee}
-    #quote .hje-lqcard .hje-trust{margin-top:16px!important}
-    #quote .hje-hold{margin:10px auto 0!important;font-size:12.5px!important;line-height:1.45;color:#f6f3ee;opacity:.65;text-align:center}
-    #quote .hje-hold b{color:#ffcf6b}
-    #quote .hje-lqsub{margin:2px auto 0!important;text-align:center!important;max-width:380px}
-    #quote .hje-lqsec{margin:22px 0 0;padding-top:20px;border-top:1px solid rgba(255,255,255,.1)}
-    #quote .hje-lqsec h3{font-weight:900;font-size:20px;margin:0 0 4px!important;color:#f6f3ee}
-    #quote .hje-lqsec>p{font-size:13px!important;opacity:.7;margin:0 0 12px!important}
-    #quote .hje-plan{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-    #quote .hje-lqcard{padding:22px 16px!important}
-    #quote .hje-loading{display:flex;flex-direction:column;align-items:center;gap:6px;padding:40px 10px}
-    #quote .hje-loading b{font-size:17px}
-    #quote .hje-loading small{font-size:13px;opacity:.65}
-    #quote .hje-spin{width:34px;height:34px;border-radius:50%;border:3px solid rgba(255,255,255,.15);border-top-color:#5fe03a;animation:hjespin .8s linear infinite}
-    @keyframes hjespin{to{transform:rotate(360deg)}}
-    #quote .hje-step{display:none!important}
-    #quote .hje-step.on{display:block!important}
-    #quote .hje-bonus{display:grid;gap:8px;max-width:620px;margin:0 auto 14px;text-align:left}
-    #quote .hje-bonus div{padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(255,207,107,.16),rgba(255,207,107,.04));border:1px solid rgba(255,207,107,.45)}
-    #quote .hje-btag{display:inline-block;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#111;background:#ffcf6b;border-radius:999px;padding:2px 8px;margin-bottom:6px}
-    #quote .hje-bonus b{display:block;font-size:16px;color:#fff}
-    #quote .hje-bonus small{display:block;font-size:12.5px;opacity:.75;margin-top:2px;line-height:1.4}
-    #quote .hje-incl-big{grid-template-columns:1fr 1fr!important;max-width:620px!important;gap:12px!important}
-    #quote .hje-incl-big li{display:flex;gap:10px;align-items:flex-start;padding:12px!important;border-radius:14px;background:rgba(255,255,255,.05);text-align:left}
-    #quote .hje-incl-big li::before{display:none!important}
-    #quote .hje-incl-big li>span{font-size:22px;line-height:1}
-    #quote .hje-incl-big b{display:block;font-size:15px}
-    #quote .hje-incl-big small{display:block;font-size:12px;font-weight:500;opacity:.7;margin-top:2px;line-height:1.35}
-    @media (max-width:520px){#quote .hje-incl-big{grid-template-columns:1fr!important;max-width:none!important}}
-    #quote .hje-stepbar{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;max-width:760px;margin:0 auto 14px}
-    #quote .hje-stepbar button{display:flex;align-items:center;justify-content:center;gap:5px;padding:9px 2px;white-space:nowrap;border-radius:999px;border:1px solid rgba(255,255,255,.15);background:transparent;color:#f6f3ee;opacity:.6;font:700 13px Poppins,system-ui,sans-serif;cursor:pointer}
-    #quote .hje-stepbar i{font-style:normal;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.15);font-size:11px}
-    #quote .hje-stepbar button.on{opacity:1;border-color:#5fe03a;background:rgba(95,224,58,.12)}
-    #quote .hje-stepbar button.on i{background:#5fe03a;color:#111}
-    #quote .hje-stepbar button.done{opacity:.9}
-    #quote .hje-stepbar button.locked{opacity:.3;cursor:not-allowed}
-    @media (max-width:520px){#quote .hje-stepbar{gap:4px}#quote .hje-stepbar button{font-size:11px;gap:3px;padding:8px 1px}#quote .hje-stepbar i{width:17px;height:17px;font-size:10px}}
-    #quote .hje-next{display:block;width:100%;margin:20px 0 0!important;padding:15px!important;border:0;cursor:pointer;font-size:17px}
-    #quote .hje-terms{list-style:none;padding:0;margin:18px auto 0!important;max-width:460px;text-align:left;display:flex;flex-direction:column;gap:8px;padding-top:18px;border-top:1px solid rgba(255,255,255,.1)}
-    #quote .hje-terms li{font-size:13.5px;line-height:1.45;color:#f6f3ee;opacity:.9}
-    #quote .hje-terms b{color:#fff}
-    #quote .hje-lqcard[hidden]{display:none}
-    #quote .hje-lqh{font-weight:900;font-size:26px;line-height:1.15;margin:0 0 6px!important;color:#f6f3ee;text-align:center}
-    #quote #hje-lqplan>div>p{font-size:13px!important;opacity:.7;margin:0 0 10px!important}
-    #quote .hje-key{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 16px;margin:2px 0 14px!important;font-size:13px;font-weight:700;color:#f6f3ee}
-    #quote .hje-key span{display:flex;align-items:center;gap:6px}
-    #quote .hje-key .k-solid{width:26px;height:4px;border-radius:2px;background:#ffcf6b;box-shadow:0 0 0 1px rgba(0,0,0,.6)}
-    #quote .hje-key .k-dot{width:26px;border-top:4px dotted #fff}
-    #quote .hje-key small{display:block;font-weight:500;font-size:11px;opacity:.65}
-    #quote .hje-key i{display:inline-block;width:24px;height:0;vertical-align:middle;margin-right:4px;border-radius:2px}
-    #quote .hje-key b{font-weight:800}
-    #quote .hje-plan figure{position:relative;margin:0;border-radius:12px;overflow:hidden;background:#000;cursor:zoom-in}
-    #quote .hje-plan img{width:100%;display:block}
-    #quote .hje-plan svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-    #quote .hje-plan figcaption{position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.65);color:#fff;font:700 11px Poppins,system-ui,sans-serif;padding:3px 8px;border-radius:999px}
-    @media (max-width:520px){#quote .hje-plan{grid-template-columns:1fr}}
-    #quote .hje-sl{position:relative;border-radius:14px;overflow:hidden;background:#000;touch-action:pan-y;user-select:none;margin-bottom:10px}
-    #quote .hje-sl img{display:block;width:100%;pointer-events:none}
-    #quote .hje-pause{position:absolute;right:10px;bottom:10px;z-index:3;padding:6px 12px;border-radius:999px;border:0;background:rgba(0,0,0,.65);color:#fff;font:700 12px Poppins,system-ui,sans-serif;cursor:pointer}
-    #quote .hje-sl .a{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;clip-path:inset(0 0 0 var(--p,50%))}
-    #quote .hje-sl .bar{position:absolute;top:0;bottom:0;left:var(--p,50%);width:3px;margin-left:-1.5px;background:#fff;box-shadow:0 0 8px rgba(0,0,0,.6)}
-    #quote .hje-sl .bar::after{content:'⟷';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:36px;height:36px;border-radius:50%;background:#fff;color:#111;display:grid;place-items:center;font:700 16px system-ui}
-    #quote .hje-sl span{position:absolute;top:10px;background:rgba(0,0,0,.65);color:#fff;font:700 11px Poppins,system-ui,sans-serif;padding:3px 8px;border-radius:999px}
-    #quote .hje-mats{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;text-align:left}
-    #quote .hje-mats div{display:flex;align-items:center;gap:8px;padding:8px;border-radius:12px;background:rgba(255,255,255,.05);font-size:12px;line-height:1.25}
-    #quote .hje-mats img{width:38px;height:38px;object-fit:contain;border-radius:8px;background:#fff;flex:none}
-    #quote .hje-mats b{display:block;font-size:12px}
-    #quote .hje-mats small{opacity:.65}
-  </style>`)
+      .replace('</style>', () => `${LQ_STEP_CSS}  </style>`)
       .replace('</script>', () => `</script>
   <script>
   (function(){
@@ -1210,6 +1224,16 @@ async function handleEstimatePage(req, res) {
   })();
   </script>`);
   }
+  if (bq) { // bushes-only quote: same step cards as the exact-price quote (Your bushes → Included → Your price)
+    const bc = bushStepCard(bq.value, token);
+    section = section
+      .replace(/<div class="hje-range">[\s\S]*?<p class="hje-small" style="margin-top:10px">[^<]*<\/p>/, () => bc.card)
+      .replace(/here&#8217;s your mockup and rough estimate\./g, 'here&#8217;s your bush lights quote.')
+      .replace('Here&#8217;s your mockup and rough estimate.', 'Here&#8217;s your bush lights quote.')
+      .replace('<b>Your rough estimate is ready</b><span>Based on a photo of your house · scroll down to see it</span>', '<b>Your quote is ready</b><span>Your bushes, lit up · scroll down to see them</span>')
+      .replace('</style>', () => `${LQ_STEP_CSS}${bc.css}  </style>`)
+      .replace('</script>', () => `</script>\n  <script>${bc.js}</script>`);
+  }
   // "See it before you commit": after the real client's plan + mockup, show how that same house actually turned out.
   {
     const host = req.headers['x-forwarded-host'] || req.headers.host || 'hub.heyjudeslawncare.com';
@@ -1246,7 +1270,7 @@ async function handleEstimatePage(req, res) {
     .replace(/<head[^>]*>/, (headTag) => {
       const host = req.headers['x-forwarded-host'] || req.headers.host || 'hub.heyjudeslawncare.com';
       const prevImg = heroImg ? `https://${host}${heroImg}` : `${SITE}/wp-content/uploads/2026/11/lights-share.jpg`;
-      const t = first ? `${first}, your house lit up for Christmas 🎄` : 'Your house, lit up for Christmas 🎄';
+      const t = bq ? (first ? `${first}, your bushes lit up for Christmas 🎄` : 'Your bushes, lit up for Christmas 🎄') : first ? `${first}, your house lit up for Christmas 🎄` : 'Your house, lit up for Christmas 🎄';
       const d = lqInfo ? 'See your mockup, your plan and your exact price from Hey Jude\'s.' : 'See your mockup and rough estimate from Hey Jude\'s.';
       return `${headTag}<meta property="og:type" content="website"><meta property="og:site_name" content="Hey Jude's Christmas Lights"><meta property="og:title" content="${escHtml(t)}"><meta property="og:description" content="${escHtml(d)}">`
         + `<meta property="og:image" content="${prevImg}"><meta property="og:image:type" content="image/jpeg"><meta property="og:image:alt" content="Your house with Christmas lights"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${escHtml(t)}"><meta name="twitter:image" content="${prevImg}">`;
@@ -1302,6 +1326,10 @@ async function handleEstimatePage(req, res) {
     .replace('</body>', () => '<script>(function(){var ds=document.querySelectorAll(".hjl details");[].forEach.call(ds,function(d){d.addEventListener("toggle",function(){if(!d.open)return;[].forEach.call(ds,function(o){if(o!==d&&o.open)o.open=false})})})})();</script>' + '</body>')
     .replace('</body>', () => '<script>(function(){function zoom(src){var o=document.createElement("div");o.className="hje-zoom";o.innerHTML="<b>\\u00d7</b>";var im=document.createElement("img");im.src=src;o.appendChild(im);o.addEventListener("click",function(){o.remove()});document.body.appendChild(o)}document.addEventListener("click",function(e){if(!e.target.closest)return;var c=e.target.closest(".hjl .hje-jobs figure,.hjl .first .shot .pic:not(.ba)");var im=c?c.querySelector("img"):(e.target.tagName==="IMG"&&e.target.closest(".hjl .meet")?e.target:null);if(!im)return;zoom(im.currentSrc||im.src)});var st=document.createElement("style");st.textContent=".hjl .hje-jobs figure,.hjl .first .shot .pic:not(.ba),.hjl .meet img{cursor:zoom-in}";document.head.appendChild(st)})();</script>' + '</body>')
     .replace('</head>', () => '<style>.hjl .clips .clip{position:relative;cursor:zoom-in}.hjl .clips .clip::after,.hjl .close-vid::after{content:"\\2922";position:absolute;top:8px;right:8px;width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.65);color:#fff;display:grid;place-items:center;font:700 22px/1 system-ui;pointer-events:none}.hje-tapzoom{position:absolute;right:12px;bottom:12px;z-index:3;background:rgba(0,0,0,.65);backdrop-filter:blur(6px);color:#fff;font:700 14px/1 Poppins,system-ui,sans-serif;padding:9px 13px;border-radius:999px;pointer-events:none}.hjl .hero .bg{cursor:zoom-in}.hje-zoom{flex-direction:column;gap:14px}.hje-zbar{display:flex;gap:10px}.hje-zbar button{background:#fff;color:#111;border:0;border-radius:999px;padding:11px 18px;font:800 15px/1 Poppins,system-ui,sans-serif;cursor:pointer}.hje-zbar button+button{background:#00DF00;color:#04170a}.hjl section:has(.hje-jobs) .sec-head{margin-bottom:14px!important}.hje-zoom img{max-width:100%;max-height:78vh;border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.6)}.hjl .first{padding-bottom:24px!important}.hjl section.close{padding-top:0!important}.hjl .close-vid{cursor:zoom-in}@media (max-width:700px){.hjl .close-txt{text-align:center}.hjl .close-txt ul{display:inline-grid;text-align:left;margin-left:auto;margin-right:auto}}.hje-zooming .hjl .close-vid video,.hje-zooming .hjl .clips video{visibility:hidden}.hje-zoom{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;padding:20px;cursor:zoom-out}.hje-zoom video{max-width:100%;max-height:88vh;border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.6)}.hje-zoom b{position:absolute;top:14px;right:18px;color:#fff;font:700 30px/1 system-ui}.hje-cmp{max-width:820px;margin:0 auto}.hje-cmp table{width:100%;border-collapse:separate;border-spacing:0;font-size:15px}.hje-cmp th,.hje-cmp td{padding:12px 8px;text-align:center;border-bottom:1px solid rgba(255,255,255,.07)}.hje-cmp tbody th{text-align:left;font-weight:600;color:#d9dde6;width:38%}.hje-cmp thead th{width:20.6%}.hje-cmp thead th:first-child{width:38%}.hje-cmp thead th{font-weight:800;font-size:15px;vertical-align:bottom;color:#fff;line-height:1.2}.hje-cmp thead small{display:block;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8a92a3;margin-bottom:4px}.hje-cmp thead th:nth-child(2),.hje-cmp td:nth-child(2){opacity:.55}.hje-cmp .hje-us{background:rgba(0,223,0,.07);border-left:2px solid #00DF00;border-right:2px solid #00DF00}.hje-cmp thead .hje-us{border-top:2px solid #00DF00;border-radius:16px 16px 0 0}.hje-cmp tbody tr:last-child .hje-us{border-bottom:2px solid #00DF00;border-radius:0 0 16px 16px}.hje-cmp thead .hje-us img{height:34px;display:block;margin:0 auto 6px}.hje-cmp thead .hje-us small{color:#00DF00}.hje-y{color:#00DF00;font-weight:900;font-size:18px}.hje-n{color:#ff5a5a;font-weight:900;font-size:16px}.hje-q{color:#ffcf6b;font-weight:900;font-size:16px}.hje-warn{margin:18px auto 0;max-width:640px;background:rgba(255,90,90,.08);border:1px solid rgba(255,90,90,.35);border-radius:14px;padding:12px 14px;text-align:center;color:#e7c9c9;font-size:14px}@media (max-width:560px){.hje-cmp table{font-size:13px}.hje-cmp th,.hje-cmp td{padding:10px 4px}.hje-cmp thead th{font-size:12.5px}.hje-cmp thead .hje-us img{height:26px}.hje-cmp tbody th{font-size:12.5px}}</style>' + '</head>');
+  if (bq) { // bushes, not a roofline range
+    html = html.replace('See my mockup &amp; estimate ↓', 'See my bush options ↓')
+      .replace(/<details open><summary>Why a range and not one price\?<\/summary>[\s\S]*?<\/details>/, '');
+  }
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'private, no-store');
   return res.status(200).send(html);
@@ -1916,6 +1944,10 @@ export default async function handler(req, res) {
       return ghlHandler(req, res);
     }
 
+    // Bushes-only lights quote: client link /bushes/<token> + owner save (lib/bushPresent.js)
+    if (req.query.key === 'bush-present') {
+      return handleBushPresent(req, res);
+    }
     // Crew view (no login): one lights job's plan + materials, by its secret crew token. No prices.
     if (req.query.key === 'lights-crew') {
       return handleLightsCrew(req, res);

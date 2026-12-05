@@ -25,6 +25,10 @@
       "destination": "/api/app-state?key=range-page&token=:token"
     },
     {
+      "source": "/bushes/:token",
+      "destination": "/api/app-state?key=estimate-page&token=:token"
+    },
+    {
       "source": "/estimate/:token",
       "destination": "/api/app-state?key=estimate-page&token=:token"
     },

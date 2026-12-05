@@ -133,3 +133,61 @@ Do not add, remove, or alter any architectural elements, landscaping, or objects
 
 The result should look like a real photograph of a professional holiday lighting installation, suitable for a customer mockup. Make exactly ONE image — the show photo lit up. Don't edit or return the lines photos. Use your image generator, not code.`;
 }
+
+// Bushes-only quotes: one mockup per wrap spacing (Good / Better / Best), same photo each time.
+const BUSH_COLORS = { warm: 'warm white LED mini lights (clean warm white, not too yellow)', cool: 'pure white LED mini lights', multi: 'multicolor LED mini lights (red, green, blue, yellow, orange, evenly mixed)' };
+export function buildBushPrompt(color, spacing, which, single = false, rows = 0) {
+  const s = Number(spacing) || 8;
+  const look = s >= 10 ? 'a loose, light wrap — you can clearly see dark green bush between the rows of lights'
+    : s >= 6 ? 'a medium wrap — even rows of lights with a little bush showing between them'
+    : 'a tight, dense wrap — rows so close the whole bush glows, almost no dark gaps';
+  return `Edit this photo into a photorealistic dusk/nighttime photo of a professional Christmas lighting install on the BUSHES only.
+
+Wrap ${which?.trim() ? `these bushes: ${which.trim()}` : single ? 'the main bush in this photo (the one closest to the center)' : 'the bushes and shrubs in front of the house'} with ${BUSH_COLORS[color] || BUSH_COLORS.warm}, wrapped around each bush in neat even horizontal rows about ${s} inches apart, top to bottom, covering the whole bush evenly. That's ${look}.${Number(rows) > 0 ? ` COUNT THEM: exactly ${Number(rows)} rows of lights from the bottom of the bush to the top — no more, no fewer${Number(rows) <= 10 ? ', with wide dark green bands of bare bush between rows' : ''}.` : ''} Every lit bush gets the same spacing.
+
+THE BUSH MUST LOOK EXACTLY LIKE THE PHOTO: same outline, same lumps, gaps, bare spots, lean and height, same size in the frame. Do NOT reshape, trim, smooth, round off, fill in, enlarge or tidy the bush in any way — a client will compare it to their real bush. Only ADD lights on top of the bush as it really is; each row follows the bush's real edge, bending in and out with it.
+
+No lights on the roof, gutters, windows, trees, railings or anything other than those bushes. Keep the house, landscaping, bush shapes, vehicles, camera angle and framing exactly the same; don't add, remove or change anything. Remove any on-screen overlays or text boxes naturally.
+
+Deep blue evening sky, natural exposure, the lights casting a soft glow on the ground and house wall right around the bushes. It must look like a real photo good enough to show a client.`;
+}
+
+// Copy-paste prompt for Jude's own ChatGPT (free with his plan): drag in every bush photo
+// (named bush1.jpg, bush2.jpg… by the Hub's download button) + this → one SEPARATE image per
+// bush per spacing option, all in one reply.
+//   bushes: [{ n: 1, label: 'left of porch' }], options: [{ name: 'Good', spacing: 12 }]
+export function buildBushChatPrompt(color, options, bushes) {
+  const total = bushes.length * options.length;
+  const rowsFor = (b, o) => (Number(b.h) > 0 ? Math.max(1, Math.ceil((Number(b.h) * 12) / Number(o.spacing))) : null);
+  const plan = bushes.map((b) => {
+    const size = Number(b.h) > 0 ? ` — ${b.h} ft tall${Number(b.around) > 0 ? `, ${b.around} ft around the base` : ''}${b.cone ? ', cone shaped' : ''}` : '';
+    const lines = options.map((o) => { const r = rowsFor(b, o); return `   - bush${b.n} ${o.name}: ${r ? `EXACTLY ${r} rows of lights` : `rows about ${o.spacing} inches apart`} (${o.spacing}" apart)`; }).join('\n');
+    return `bush${b.n}.jpg${b.label ? ` (${b.label})` : ''}${size}\n${lines}`;
+  }).join('\n\n');
+  const order = bushes.map((b) => options.map((o) => `bush${b.n} ${o.name}`).join(', ')).join(', then ');
+  return `I'm attaching ${bushes.length} bush photo${bushes.length > 1 ? 's' : ''}. For EACH bush, make ${options.length} separate images with your image generator (never code or drawing tools) — one per lighting option. Here's every bush's real size and the exact number of light rows for each image:
+
+${plan}
+
+That's ${total} separate images total, in this order: ${order}. Each one is its own image, never a collage or side-by-side.
+
+Every image: that bush's photo turned into a photorealistic dusk/night photo with the main bush in the photo wrapped in ${BUSH_COLORS[color] || BUSH_COLORS.warm}. COUNT THE ROWS: each image must have exactly the number of horizontal rows of lights listed above for it — no more, no fewer — spread evenly from the bottom of the bush to the top, each row going all the way around the bush. Fewer rows = big dark green gaps between them; more rows = the bush glows.
+
+THE BUSH MUST LOOK EXACTLY LIKE THE PHOTO: same outline, same lumps, gaps, bare spots, lean and height, same size in the frame. Do NOT reshape, trim, smooth, round off, fill in, enlarge or tidy the bush in any way — a client will compare it to their real bush. Only ADD lights on top of the bush as it really is; each row follows the bush's real edge, bending in and out with it.
+
+Only that bush gets lights — nothing on the house, roof, trees or other bushes. Keep everything else in each photo exactly the same: same framing, nothing added or removed. No text or labels on the images. Deep blue evening sky, natural exposure, soft glow on the ground around the bush. Real-photo look, good enough to show a client. The images of the same bush must match each other exactly except the number of rows.
+
+In your text reply, say which image is which ("bush# – option") — never print any text on the images themselves. Do ONE bush at a time and look back at its original photo before each image. Make all ${total} without stopping to ask me anything; if you run out of room, keep going in your next message when I say "continue".`;
+}
+
+// Bush mockup from a photo with the wraps painted on as magenta guide lines (src/lib/bushGuides.js).
+export function buildBushGuidePrompt(color, rows) {
+  const n = Number(rows) || 0;
+  return `Edit this photo into a photorealistic dusk/nighttime photo of a professional Christmas lighting install on ONE bush.
+
+The bright magenta curved lines painted across the bush are installation guides — there are exactly ${n} of them. Put one neat string of ${BUSH_COLORS[color] || BUSH_COLORS.warm} exactly along each magenta line, following each line's full length and curve, wrapping around the bush. That's exactly ${n} rows of lights — never add rows between the lines, never merge or skip a line. Where the lines are far apart, the dark green bush shows between the rows; where they're close together, the bush glows. Then remove every trace of magenta; none may remain.
+
+THE BUSH MUST LOOK EXACTLY LIKE THE PHOTO: same outline, lumps, gaps, lean, height and size in the frame. Do NOT reshape, trim, smooth, round off or tidy it. Nothing else gets lights — not the house, roof, trees or other bushes. Keep everything else exactly the same: framing, house, landscaping, cars. No text or labels.
+
+Deep blue evening sky, natural exposure, soft glow on the ground and wall right around the bush. It must look like a real photo good enough to show a client.`;
+}
