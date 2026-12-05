@@ -19,6 +19,87 @@ const QUICK = [
   { icon: '🧊', label: 'Icicles', sub: 'Icicle lights hanging along the gutter', price: '', strands: '', items: [] }, // price it like C9: feet × your C9 $/ft
   { icon: '🌲', label: 'Garland', sub: 'Lit garland on the railing or doorway', price: '', strands: 0, items: [{ id: 'garland-9', qty: 1 }] },
 ];
+// Measurements → strands. Bushes: front face height × width, 1 strand (100 minis) per ~8 sq ft
+// (2×2 → 1, 4×4 → 2, 6×5 → 4, same as the old small/medium/large rule). Outlines/railings: feet ÷ 25.
+// Trunks: 1 strand per 4 ft of trunk. Garland: 9 ft pieces.
+const SQFT_PER_STRAND = 8;
+const MODES = {
+  bushes: { label: 'Bushes (H × W)', hint: 'Height × width of each bush, in feet' },
+  feet: { label: 'Outline / railing (ft)', hint: 'Total feet to outline' },
+  trunk: { label: 'Tree trunks (ft)', hint: 'Feet of trunk to wrap, all trees added up' },
+  garland: { label: 'Garland (ft)', hint: 'Feet of railing or doorway' },
+};
+const guessMode = (label = '') => (/garland/i.test(label) ? 'garland' : /tree|trunk/i.test(label) ? 'trunk' : /bush|shrub|holly|hedge/i.test(label) ? 'bushes' : 'feet');
+function measureResult(m) {
+  if (!m) return null;
+  const n = (v) => Math.max(0, Number(v) || 0);
+  if (m.mode === 'bushes') {
+    const rows = (m.rows || []).filter((r) => n(r.h) && n(r.w));
+    const per = rows.map((r) => Math.max(1, Math.ceil((n(r.h) * n(r.w)) / SQFT_PER_STRAND)));
+    return { strands: per.reduce((t, x) => t + x, 0), per, text: `${rows.length} bush${rows.length === 1 ? '' : 'es'}` };
+  }
+  if (m.mode === 'garland') { const pieces = Math.ceil(n(m.ft) / 9); return { pieces, strands: 0, text: `${n(m.ft)} ft = ${pieces} × 9 ft garland` }; }
+  if (m.mode === 'trunk') { const st = Math.ceil(n(m.ft) / 4); return { strands: st, text: `${n(m.ft)} ft of trunk` }; }
+  const st = Math.ceil(n(m.ft) / 25); return { strands: st, text: `${n(m.ft)} ft` };
+}
+
+function MeasureBox({ x, perStrand, box, onChange }) {
+  const m = x.measure || { mode: guessMode(x.label), rows: [{ h: '', w: '' }], ft: '', perPiece: 180 };
+  const set = (patch) => {
+    const next = { ...m, ...patch };
+    const r = measureResult(next);
+    if (next.mode === 'garland') {
+      const price = r.pieces * (Number(next.perPiece) || 0);
+      onChange({ measure: next, strands: 0, price, items: [{ id: 'garland-9', qty: r.pieces }] });
+    } else onChange({ measure: next, strands: r.strands || '', ...(r.strands && Number(perStrand) > 0 ? { price: r.strands * Number(perStrand) } : {}) });
+  };
+  const r = measureResult(m);
+  const small = `${box} w-16 px-2 py-1`;
+  return (
+    <div className="rounded-lg border border-dashed border-border-default p-2 space-y-2">
+      <div className="flex items-center gap-2 flex-wrap text-sm">
+        <span className="font-semibold text-secondary">📏 Measure</span>
+        <select value={m.mode} onChange={(e) => set({ mode: e.target.value })} className={`${box} py-1`}>
+          {Object.entries(MODES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+        </select>
+        <span className="text-xs text-muted">{MODES[m.mode].hint}</span>
+      </div>
+      {m.mode === 'bushes' ? (
+        <div className="space-y-1.5">
+          {(m.rows || []).map((row, i) => (
+            <div key={i} className="flex items-center gap-2 text-sm text-secondary">
+              <span className="w-14 text-xs text-muted">Bush {i + 1}</span>
+              <input type="number" min="0" inputMode="decimal" placeholder="H ft" value={row.h} onChange={(e) => set({ rows: m.rows.map((y, j) => (j === i ? { ...y, h: e.target.value } : y)) })} className={small} />
+              ×
+              <input type="number" min="0" inputMode="decimal" placeholder="W ft" value={row.w} onChange={(e) => set({ rows: m.rows.map((y, j) => (j === i ? { ...y, w: e.target.value } : y)) })} className={small} />
+              {r.per && Number(row.h) > 0 && Number(row.w) > 0 && <span className="text-xs text-muted">= {Math.max(1, Math.ceil((row.h * row.w) / SQFT_PER_STRAND))} strand{Math.ceil((row.h * row.w) / SQFT_PER_STRAND) > 1 ? 's' : ''}</span>}
+              {m.rows.length > 1 && <button onClick={() => set({ rows: m.rows.filter((_, j) => j !== i) })} className="text-xs text-red-400 cursor-pointer">✕</button>}
+            </div>
+          ))}
+          <div className="flex gap-2">
+            <button onClick={() => set({ rows: [...(m.rows || []), { h: '', w: '' }] })} className="rounded-lg border border-dashed border-border-default px-2 py-1 text-xs text-secondary hover:text-primary cursor-pointer">+ bush</button>
+            {(m.rows || []).length > 0 && <button onClick={() => { const last = m.rows[m.rows.length - 1]; set({ rows: [...m.rows, { ...last }] }); }} className="rounded-lg border border-dashed border-border-default px-2 py-1 text-xs text-secondary hover:text-primary cursor-pointer">+ same size again</button>}
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 text-sm text-secondary flex-wrap">
+          <input type="number" min="0" inputMode="decimal" placeholder="feet" value={m.ft} onChange={(e) => set({ ft: e.target.value })} className={`${box} w-24 py-1`} /> ft
+          {m.mode === 'garland' && (
+            <label className="flex items-center gap-1.5">· $ per 9 ft piece
+              <input type="number" min="0" inputMode="decimal" value={m.perPiece} onChange={(e) => set({ perPiece: e.target.value })} className={small} />
+            </label>
+          )}
+        </div>
+      )}
+      <p className="text-xs text-primary">
+        {r.text}{m.mode === 'garland'
+          ? <> → <b>{money(r.pieces * (Number(m.perPiece) || 0))}</b></>
+          : <> → <b>{r.strands || 0} strand{r.strands === 1 ? '' : 's'}</b> × ${Number(perStrand) || 0} = <b>{money((r.strands || 0) * (Number(perStrand) || 0))}</b></>}
+      </p>
+    </div>
+  );
+}
+
 const money = (n) => `$${Math.round(Number(n) || 0).toLocaleString('en-US')}`;
 const newId = () => `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 
@@ -150,6 +231,9 @@ export default function LightsAddons({ quoteId, onMaterials = null }) {
                   Starts added
                 </label>
               </div>
+              {x.measureOpen || x.measure
+                ? <MeasureBox x={x} perStrand={perStrand} box={box} onChange={(patch) => edit(x.id, patch)} />
+                : <button onClick={() => edit(x.id, { measureOpen: true })} className="rounded-lg border border-dashed border-border-default px-2 py-1 text-xs font-semibold text-secondary hover:text-primary cursor-pointer">📏 Measure it</button>}
               {/* What it uses from Material → goes into the job's Materials */}
               <div className="flex items-center gap-2 flex-wrap text-sm">
                 <span className="text-secondary">Uses</span>

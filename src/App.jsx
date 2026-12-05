@@ -122,6 +122,7 @@ const RangeTemplates = lazy(() => import('./pages/RangeTemplates'));
 const HQ = lazy(() => import('./pages/HQ'));
 const Agents = lazy(() => import('./pages/Agents'));
 const AiAgents = lazy(() => import('./pages/AiAgents'));
+const Manager = lazy(() => import('./pages/Manager'));
 const Landscaping = lazy(() => import('./pages/Landscaping'));
 const WorkflowManager = lazy(() => import('./pages/WorkflowManager'));
 const NewClient = lazy(() => import('./pages/NewClient'));
@@ -942,6 +943,7 @@ function AppShell() {
           {(() => {
             const groups = [
               { id: 'today', label: 'Today', items: [
+                { id: 'o-manager', path: '/manager', label: 'Manager', icon: Briefcase },
                 { id: 'o-hq', path: '/hq', label: 'HQ', icon: Globe },
                 ...(!hideSchedule ? [{ id: 'schedule', path: '/schedule', label: 'Schedule', icon: CalendarDays }] : []),
                 { id: 'o-work-leads', path: '/work-leads', label: 'Work leads', icon: Inbox },
@@ -1195,6 +1197,7 @@ function AppShell() {
                 <Route path="/hq" element={ownerMode ? <HQ progress={dailyProgress} /> : <Navigate to="/" replace />} />
                 <Route path="/agents" element={ownerMode ? <Agents /> : <Navigate to="/" replace />} />
                 <Route path="/ai-agents" element={ownerMode ? <AiAgents /> : <Navigate to="/" replace />} />
+                <Route path="/manager" element={ownerMode ? <Manager /> : <Navigate to="/" replace />} />
                 <Route path="/client-base" element={ownerMode ? <Plans /> : <Navigate to="/" replace />} />
                 <Route path="/warm-leads" element={<Navigate to="/client-base" replace />} />
                 <Route path="/plans" element={<Navigate to="/client-base" replace />} />

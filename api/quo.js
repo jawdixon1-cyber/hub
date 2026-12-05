@@ -16,7 +16,7 @@ const MAX_THREADS = 250; // safety cap on threads checked per load
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function quo(path, opts = {}) {
+export async function quo(path, opts = {}) {
   let r;
   for (let attempt = 0; ; attempt++) {
     r = await fetch(`${QUO}${path}`, {
@@ -102,6 +102,13 @@ async function pool(items, size, fn) {
 }
 
 export async function handleInbox(req, res, db) {
+  return res.json(await loadQuoThreads(db));
+}
+
+// Every open Quo thread (texts + calls), newest first. Shared by the Text step and the Manager.
+// includeDone: also threads marked Done in Quo (Quo "done" = snoozed ~1000 years). The Manager needs them:
+// done in Quo just means "nothing for me right now", not "forget this person".
+export async function loadQuoThreads(db, { includeDone = false } = {}) {
   const since = new Date(Date.now() - LOOKBACK_DAYS * 864e5).toISOString();
   const [{ data: numbers }, convos, names, contacts] = await Promise.all([
     quo('/phone-numbers'),
@@ -113,7 +120,7 @@ export async function handleInbox(req, res, db) {
 
   const candidates = convos
     .filter((c) => !c.deletedAt && (c.participants || []).length === 1 && /^\+/.test(c.participants[0]))
-    .filter((c) => !c.snoozedUntil || new Date(c.snoozedUntil) < new Date())
+    .filter((c) => !c.snoozedUntil || new Date(c.snoozedUntil) < new Date() || (includeDone && new Date(c.snoozedUntil).getFullYear() > new Date().getFullYear() + 50))
     .sort((a, b) => new Date(b.lastActivityAt) - new Date(a.lastActivityAt))
     .slice(0, MAX_THREADS);
 
@@ -130,7 +137,7 @@ export async function handleInbox(req, res, db) {
     const msgs = (data || [])
       .filter((m) => m.text || (m.media || []).length)
       .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
-      .map((m) => ({ id: m.id, dir: m.direction, text: m.text || '', media: (m.media || []).filter((x) => x?.url).map((x) => ({ url: x.url, type: x.type || '' })), at: m.createdAt }));
+      .map((m) => ({ id: m.id, dir: m.direction, text: m.text || '', media: (m.media || []).filter((x) => x?.url).map((x) => ({ url: x.url, type: x.type || '' })), at: m.createdAt, status: m.status }));
     const lastMsg = msgs[msgs.length - 1];
     // What happened last: their text (needs a reply), our text (waiting on them), or a call.
     const textIsLast = lastMsg && Math.abs(new Date(lastMsg.at) - new Date(c.lastActivityAt)) < 2 * 60e3;
@@ -149,6 +156,7 @@ export async function handleInbox(req, res, db) {
       isClient: !!(contacts[last10(phone)]?.isClient || names[last10(phone)]),
       isContact: !!contacts[last10(phone)],
       lastAt: c.lastActivityAt,
+      done: !!c.snoozedUntil && new Date(c.snoozedUntil).getFullYear() > new Date().getFullYear() + 50, // marked Done in Quo
       lastMessageId: c.lastActivityId || lastMsg?.id || c.id, // changes on any new text/call
       // Texts and calls in one timeline, oldest first.
       messages: [...msgs, ...calls].sort((a, b) => new Date(a.at) - new Date(b.at)),
@@ -159,7 +167,7 @@ export async function handleInbox(req, res, db) {
   const failed = threads.filter((t) => t?.error).length;
   await enrichCalls(open);
   await guessNames(open);
-  return res.json({ threads: open, failed, lookbackDays: LOOKBACK_DAYS });
+  return { threads: open, failed, lookbackDays: LOOKBACK_DAYS };
 }
 
 // Attach Quo's AI summary of the latest real call to call threads and unnamed threads.
@@ -227,7 +235,7 @@ const DRAFT_SCHEMA = {
   },
 };
 
-const DRAFT_RULES = `You draft text-message replies for Jude, owner of Hey Jude's Lawn Care in Rock Hill, SC (lawn mowing plans, one-time cleanups, Christmas lights installs). Jude reviews every draft before it sends.
+export const DRAFT_RULES = `You draft text-message replies for Jude, owner of Hey Jude's Lawn Care in Rock Hill, SC (lawn mowing plans, one-time cleanups, Christmas lights installs). Jude reviews every draft before it sends.
 
 How Jude texts: short, warm, plain, like a real local business owner. One to three sentences. No emojis unless the client used them. No sign-off needed (it's a text thread), and never "Dear".
 
@@ -238,6 +246,14 @@ Rules:
 - Patios, walls, fire pits and other hardscaping: be interested and offer to take a look, but don't promise the work.
 - If they're asking for a quote, thank them and say Jude will get them a quote; ask for the address if it isn't in the thread.
 - If a past message from Jude already answered it, don't repeat it.
+- No small talk or well-wishes ("hope you're feeling good", "hope your week is going well") unless you're answering something they said in their newest message. Old personal remarks in the thread are easy to misread (who said what to whom), so leave them out.
+- Follow-up texts (nudges when they haven't answered): make it about THEM and what they get, never about Jude ("I've got an opening", "my schedule"). NEVER say "checking in", "just checking in", "following up", "circling back", "touching base", "bumping this", or "wanted to see if". Use their first name, one short question, nothing else. Rotate these styles and never repeat the style of Jude's last nudge in the thread:
+  Sound like a regular guy texting, not a salesman: plain words, no hype ("picture", "imagine", "stunning", "transform", "make that happen").
+  1) Simple yes/no about their job: "Annie, still want the lights up for Christmas?"
+  2) Clear up what might be holding them back: "Annie, any questions on the lights quote? Happy to change anything."
+  3) Given up (2nd or 3rd nudge): "Annie, have you given up on getting lights up this year?"
+  4) Easy out (after 2-3 unanswered nudges): "Annie, sounds like now isn't the right time. Should I close this out? No worries either way."
+  Never use "would it be crazy". Say exactly what the job is (from the quote's line items: e.g. Christmas lights, not "the yard"). Use what you know about their job (leaves, beds, lights, the season, an event they mentioned) to make it specific. Space nudges about 2-3 days apart; after the easy out with no answer, stop (status done).
 - If they sent photos, use what you can see (e.g. the yard, the roofline, a problem spot) but don't guess measurements or prices from a photo. If the photo is a payment, a receipt, or just a thank-you, a short acknowledgment is enough.`;
 
 export async function handleDraft(req, res) {
@@ -367,7 +383,7 @@ async function handleThread(req, res) {
       quo(`/calls?${who}&maxResults=10`).catch(() => ({ data: [] })),
     ]);
     return [
-      ...(m.data || []).filter((x) => x.text || (x.media || []).length).map((x) => ({ id: x.id, type: 'text', dir: x.direction, text: x.text || '', media: (x.media || []).filter((y) => y?.url).map((y) => y.url), at: x.createdAt, line: n.id })),
+      ...(m.data || []).filter((x) => x.text || (x.media || []).length).map((x) => ({ id: x.id, type: 'text', dir: x.direction, text: x.text || '', media: (x.media || []).filter((y) => y?.url).map((y) => y.url), at: x.createdAt, line: n.id, status: x.status })),
       ...(c.data || []).map((x) => ({ id: x.id, type: 'call', dir: x.direction, status: x.status, duration: x.duration || 0, at: x.createdAt, line: n.id })),
     ];
   }));
@@ -378,7 +394,10 @@ async function handleThread(req, res) {
 }
 
 async function handleSend(req, res) {
-  const { phoneNumberId, to, content, markDone } = req.body || {};
+  const { phoneNumberId, content, markDone } = req.body || {};
+  // Jobber numbers come as "(803) 555-1234" or "8035551234": Quo needs +1XXXXXXXXXX.
+  const digits = String(req.body?.to || '').replace(/\D/g, '');
+  const to = digits.length === 10 ? `+1${digits}` : digits.length === 11 && digits[0] === '1' ? `+${digits}` : String(req.body?.to || '');
   const text = String(content || '').trim();
   if (!/^PN/.test(String(phoneNumberId || ''))) return res.status(400).json({ error: 'Bad phoneNumberId' });
   if (!/^\+\d{10,15}$/.test(String(to || ''))) return res.status(400).json({ error: 'Bad recipient number' });
@@ -390,7 +409,7 @@ async function handleSend(req, res) {
 }
 
 // Quo's AI summary, next steps, transcript, and voicemail for one call. Missing pieces come back null.
-async function callDetails(callId) {
+export async function callDetails(callId) {
   const opt = (p) => quo(p).then((b) => b.data || null).catch(() => null);
   const [summary, transcript, voicemail] = await Promise.all([
     opt(`/call-summaries/${callId}`),
@@ -412,6 +431,14 @@ async function handleCall(req, res) {
 }
 
 async function handleDone(req, res) {
+  // By conversation id, or by phone (cards from Jobber don't know their Quo thread): every thread with that number.
+  const d10 = last10(req.body?.phone);
+  if (!req.body?.conversationId && d10.length === 10) {
+    const convos = await allConversations(new Date(Date.now() - LOOKBACK_DAYS * 864e5).toISOString());
+    const ids = convos.filter((c) => (c.participants || []).some((p) => last10(p) === d10)).map((c) => c.id);
+    await Promise.all(ids.map((id) => quo(`/conversations/${id}/mark-as-done`, { method: 'POST' }).catch(() => null)));
+    return res.json({ ok: true, done: ids.length });
+  }
   const id = String(req.body?.conversationId || '');
   if (!/^CN[\w-]+$/.test(id)) return res.status(400).json({ error: 'Bad conversationId' });
   await quo(`/conversations/${id}/mark-as-done`, { method: 'POST' });
@@ -427,7 +454,7 @@ export default async function handler(req, res) {
     return res.status(503).json({ error: 'QUO_API_KEY is not set on the Hub server.', setup: true });
   }
 
-  const action = req.query?.action;
+  const action = String(req.query?.action || '');
   try {
     if (action === 'inbox' && req.method === 'GET') return await handleInbox(req, res, db);
     if (action === 'draft' && req.method === 'POST') return await handleDraft(req, res);
@@ -436,6 +463,10 @@ export default async function handler(req, res) {
     if (action === 'contacts' && req.method === 'POST') return await handleContacts(req, res);
     if (action === 'done' && req.method === 'POST') return await handleDone(req, res);
     if (action === 'call' && req.method === 'GET') return await handleCall(req, res);
+    if (action.startsWith('manager')) {
+      const { handleManager } = await import('../lib/manager.js');
+      return await handleManager(req, res, db, action);
+    }
     return res.status(400).json({ error: 'action must be inbox (GET), draft, send or done (POST)' });
   } catch (err) {
     console.error(`[quo ${action}]`, err.status || '', err.message);

@@ -2315,8 +2315,19 @@ async function handleLeads(req, res) {
   const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const { data: who } = token ? await db.auth.getUser(token) : { data: null };
   if (who?.user?.user_metadata?.role !== 'owner') return res.status(401).json({ error: 'Log in to the Hub as the owner first.' });
-  if (leadsCache.data && req.query.refresh !== '1' && Date.now() - leadsCache.at < 3 * 60 * 1000) return res.json({ ...leadsCache.data, cached: true });
   try {
+    res.json(await loadLeads({ refresh: req.query.refresh === '1' }));
+  } catch (e) {
+    if (leadsCache.data) return res.json({ ...leadsCache.data, stale: true });
+    res.status(502).json({ error: e.message });
+  }
+}
+
+// Open Jobber requests (not yet quoted) + quotes waiting on the client / changes requested / drafts.
+// Shared by the Start of Day Leads page and the Manager. No auth here: callers check owner.
+export async function loadLeads({ refresh = false } = {}) {
+  if (leadsCache.data && !refresh && Date.now() - leadsCache.at < 3 * 60 * 1000) return { ...leadsCache.data, cached: true };
+  {
     const d = await jobberQueryRetry(`{
       requests(first: 80) { nodes { id title createdAt requestStatus jobberWebUri
         client { id name phones { number } } property { address { street } } assessment { startAt completedAt } } }
@@ -2359,10 +2370,7 @@ async function handleLeads(req, res) {
     for (const [id, ph] of [...openClients].slice(0, 40)) quoSync.push(await syncJobberClientToQuo(id, ph).catch((e) => ({ error: e.message })));
     const addedToQuo = quoSync.filter((x) => x?.created).map((x) => x.name);
     if (addedToQuo.length) console.log('[Leads] added to Quo:', addedToQuo.join(', '));
-    res.json({ requests, quotes, addedToQuo });
-  } catch (e) {
-    if (leadsCache.data) return res.json({ ...leadsCache.data, stale: true });
-    res.status(502).json({ error: e.message });
+    return { requests, quotes, addedToQuo };
   }
 }
 

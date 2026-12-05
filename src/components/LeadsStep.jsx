@@ -183,6 +183,7 @@ function AssessCalendar({ items }) {
 }
 
 // ChatGPT prompt to turn a client's photo into a realistic "after" (same photo, job done).
+const DISPOSALS = [['woods', 'Blown into the woods on your property'], ['curb', 'Piled at the curb'], ['haul', 'Full removal & haul away']];
 function cleanupPrompt(service, disposal) {
   const keep = 'Keep everything else exactly the same: same camera angle, framing, lighting, time of day, house, trees, cars, fences, sidewalk and driveway. Do not add, remove or move anything else. Photorealistic, like a real photo taken right after the job, not a render.';
   if (/bush|hedge|shrub/i.test(service)) {
@@ -190,6 +191,7 @@ function cleanupPrompt(service, disposal) {
   }
   const pile = disposal === 'curb'
     ? 'Rake the leaves into one neat, tidy pile at the curb by the street, ready for city pickup.'
+    : disposal === 'woods' ? 'Blow the leaves off the lawn into the wooded area at the edge of the property, with no piles left on the lawn.'
     : 'Remove the leaves completely from the property (hauled away), with no piles left.';
   return `Edit this photo to show it right after a professional leaf cleanup. Clear all the fallen leaves off the lawn, out of the flower beds, and off the driveway, walkways and patio, so the grass and beds look clean and the hard surfaces look freshly blown off. ${pile} Leave the leaves that are still on the trees. ${keep}`;
 }
@@ -202,7 +204,15 @@ function QualifyModal({ req, qual, orgId, onClose, onSaved }) {
   const [low, setLow] = useState(qual?.low || '');
   const [high, setHigh] = useState(qual?.high || '');
   const [note, setNote] = useState(qual?.note || '');
-  const [disposal, setDisposal] = useState(qual?.disposal || 'haul');
+  const [disposal] = useState(qual?.disposal || 'haul');
+  // Leaf cleanups: a price per way of handling the leaves; the client picks one on their page. Blank = not offered.
+  const [opts, setOpts] = useState(() => Object.fromEntries(DISPOSALS.map(([k]) => {
+    const o = (qual?.options || []).find((x) => x.k === k) || (!qual?.options && qual?.disposal === k && qual?.low ? { low: qual.low, high: qual.high } : null);
+    return [k, { low: o?.low ? String(o.low) : '', high: o?.high ? String(o.high) : '' }];
+  })));
+  const isLeaf = /leaf/i.test(service);
+  // Optional dates they can pick from, each with $ off (wait longer = better price).
+  const [dates, setDates] = useState(() => { const d = (qual?.dates || []).map((x) => ({ date: x.date || '', label: x.label, off: x.off ? String(x.off) : '' })); while (d.length < 3) d.push({ label: '', off: '' }); return d; });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [copied, setCopied] = useState('');
@@ -227,8 +237,13 @@ function QualifyModal({ req, qual, orgId, onClose, onSaved }) {
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   };
   const sendRange = async () => {
-    const lo = Math.round(Number(low)); const hi = Math.round(Number(high));
-    if (!(lo > 0 && hi >= lo)) { setErr('Enter a low and high price (high ≥ low).'); return; }
+    let lo = Math.round(Number(low)); let hi = Math.round(Number(high));
+    let options = null;
+    if (isLeaf) {
+      options = DISPOSALS.map(([k]) => ({ k, low: Math.round(Number(opts[k].low)), high: Math.round(Number(opts[k].high)) })).filter((o) => o.low > 0 || o.high > 0);
+      if (!options.length || options.some((o) => !(o.low > 0 && o.high >= o.low))) { setErr('Fill in a low and high for each option you offer (high ≥ low).'); return; }
+      lo = Math.min(...options.map((o) => o.low)); hi = Math.max(...options.map((o) => o.high));
+    } else if (!(lo > 0 && hi >= lo)) { setErr('Enter a low and high price (high ≥ low).'); return; }
     setBusy(true); setErr('');
     try {
       const tk = qual?.token || newToken();
@@ -241,7 +256,8 @@ function QualifyModal({ req, qual, orgId, onClose, onSaved }) {
           imgs[k] = String(Date.now());
         } else delete imgs[k];
       }
-      const v = await saveQual({ ...base, stage: 'sent', low: lo, high: hi, note: note.trim(), token: tk, imgs, sentAt: qual?.sentAt || new Date().toISOString(), answer: qual?.answer?.by === 'client' ? qual.answer : null }, orgId);
+      const dateList = dates.filter((d) => d.label.trim()).map((d) => ({ date: d.date || '', label: d.label.trim().slice(0, 60), off: Math.max(0, Math.round(Number(d.off) || 0)) }));
+      const v = await saveQual({ ...base, stage: 'sent', low: lo, high: hi, options, dates: dateList, ...(options?.length === 1 ? { disposal: options[0].k } : {}), note: note.trim(), token: tk, imgs, sentAt: qual?.sentAt || new Date().toISOString(), answer: qual?.answer?.by === 'client' ? qual.answer : null }, orgId);
       setPics({});
       setSaved(v); onSaved(v);
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
@@ -265,15 +281,40 @@ function QualifyModal({ req, qual, orgId, onClose, onSaved }) {
         </div>
         <div className="rounded-xl border border-card-border p-3 space-y-2">
           <p className="text-sm font-black text-primary">2 · Send their price range</p>
+          {isLeaf ? (
+            <div className="space-y-2">
+              <p className="text-xs text-muted">Fill in each option you'll offer. They pick one on their page.</p>
+              {DISPOSALS.map(([k, label]) => (
+                <div key={k}>
+                  <p className="text-xs font-bold text-primary">{label}</p>
+                  <div className="flex gap-2 mt-1">
+                    <input inputMode="numeric" value={opts[k].low} onChange={(e) => setOpts((o) => ({ ...o, [k]: { ...o[k], low: e.target.value.replace(/[^\d]/g, '') } }))} className={inp} placeholder="Low $" />
+                    <input inputMode="numeric" value={opts[k].high} onChange={(e) => setOpts((o) => ({ ...o, [k]: { ...o[k], high: e.target.value.replace(/[^\d]/g, '') } }))} className={inp} placeholder="High $" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
           <div className="flex gap-2">
             <label className="flex-1 text-xs font-bold text-muted">Low $<input inputMode="numeric" value={low} onChange={(e) => setLow(e.target.value.replace(/[^\d]/g, ''))} className={`${inp} mt-1`} placeholder="250" /></label>
             <label className="flex-1 text-xs font-bold text-muted">High $<input inputMode="numeric" value={high} onChange={(e) => setHigh(e.target.value.replace(/[^\d]/g, ''))} className={`${inp} mt-1`} placeholder="400" /></label>
           </div>
-          {/leaf/i.test(service) && (
-            <div className="flex gap-2 text-xs font-bold">
-              {[['haul', 'Hauled away'], ['curb', 'Piled at curb']].map(([k, l]) => <button key={k} onClick={() => setDisposal(k)} className={`flex-1 rounded-lg border px-2 py-1.5 cursor-pointer ${disposal === k ? 'border-brand text-primary bg-surface-alt' : 'border-card-border text-muted'}`}>{l}</button>)}
-            </div>
           )}
+          <div className="space-y-1.5">
+            <p className="text-xs font-bold text-primary">Dates they can pick (optional)</p>
+            <p className="text-xs text-muted">Pick a day, then how much off if they choose it. Blank $ = full price.</p>
+            {dates.map((d, i) => (
+              <div key={i} className="flex gap-2">
+                <input type="date" value={d.date || ''} onChange={(e) => { const v = e.target.value; setDates((x) => x.map((y, j) => (j === i ? { ...y, date: v, label: v ? new Date(`${v}T12:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '' } : y))); }} className="flex-1 min-w-0 rounded-lg border border-card-border bg-surface-alt px-3 py-2 text-sm text-primary [color-scheme:dark]" />
+                <input inputMode="numeric" value={d.off} onChange={(e) => setDates((x) => x.map((y, j) => (j === i ? { ...y, off: e.target.value.replace(/[^\d]/g, '') } : y)))} className="w-20 shrink-0 rounded-lg border border-card-border bg-surface-alt px-3 py-2 text-sm text-primary" placeholder="$ off" />
+                <div className="flex flex-col shrink-0">
+                  {[[-1, '▲'], [1, '▼']].map(([dir, ch]) => (
+                    <button key={dir} type="button" disabled={i + dir < 0 || i + dir >= dates.length} onClick={() => setDates((x) => { const y = [...x]; [y[i], y[i + dir]] = [y[i + dir], y[i]]; return y; })} className="px-1.5 text-[10px] leading-4 text-muted hover:text-primary disabled:opacity-25 cursor-pointer" aria-label={dir < 0 ? 'Move up' : 'Move down'}>{ch}</button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
           <div>
             <p className="text-xs font-bold text-muted">Photos on their page (optional · drag in or click)</p>
             <div className="grid grid-cols-3 gap-2 mt-1">
@@ -295,7 +336,7 @@ function QualifyModal({ req, qual, orgId, onClose, onSaved }) {
             <div className="mt-2 rounded-lg bg-surface-alt p-2">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[11px] font-bold text-primary">ChatGPT prompt: make the After from their photo</p>
-                <button onClick={() => copy(cleanupPrompt(service, disposal), 'prompt')} className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-600 dark:text-sky-400 cursor-pointer"><Copy size={11} />{copied === 'prompt' ? 'Copied ✓' : 'Copy prompt'}</button>
+                <button onClick={() => copy(cleanupPrompt(service, isLeaf ? (DISPOSALS.find(([k]) => opts[k].low)?.[0] || 'haul') : disposal), 'prompt')} className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-600 dark:text-sky-400 cursor-pointer"><Copy size={11} />{copied === 'prompt' ? 'Copied ✓' : 'Copy prompt'}</button>
               </div>
               <p className="text-[11px] text-muted mt-0.5">Paste it in ChatGPT with their photo, then drag the result into After.</p>
             </div>

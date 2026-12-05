@@ -60,7 +60,7 @@ const BENCH = {
 export default function QbTransactions({ token }) {
   const now = new Date();
   const ranges = useMemo(() => {
-    const out = [];
+    const out = [{ label: 'Last 30 days', start: ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30)), end: ymd(now) }];
     for (let i = 0; i < 12; i += 1) {
       const s = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const e = new Date(now.getFullYear(), now.getMonth() - i + 1, 0);
@@ -71,7 +71,8 @@ export default function QbTransactions({ token }) {
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const [range, setRange] = useState(0);
+  const [range, setRange] = useState(1); // 0 = Last 30 days, 1 = this month (the default), -1 = custom
+  const [custom, setCustom] = useState({ start: ymd(new Date(now.getFullYear(), now.getMonth(), 1)), end: ymd(now) });
   const [raw, setRaw] = useState(null);
   const [bump, setBump] = useState(0);
   const [fixing, setFixing] = useState({});
@@ -119,15 +120,24 @@ export default function QbTransactions({ token }) {
   }, [raw, refile]);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
+  const [base, setBase] = useState(null);
   const [open, setOpen] = useState({});
 
   useEffect(() => {
     if (!token) return;
-    const r = ranges[range];
+    const r = range === -1 ? custom : ranges[range];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(r.start || '') || !/^\d{4}-\d{2}-\d{2}$/.test(r.end || '') || r.start > r.end) return;
     setRaw(null); setErr('');
     fetch(`/api/qb-data?action=pnl-detail&startDate=${r.start}&endDate=${r.end}`, { headers: { Authorization: `Bearer ${token}` } })
       .then((x) => x.json()).then((d) => (d.error ? setErr(d.error) : setRaw(parse(d)))).catch(() => setErr('Could not reach QuickBooks'));
-  }, [token, range, ranges, bump]);
+    // "What's unusual" baseline: the 6 months right before this range.
+    const s0 = new Date(`${r.start}T12:00:00`);
+    const bEnd = new Date(s0); bEnd.setDate(bEnd.getDate() - 1);
+    const bStart = new Date(s0); bStart.setDate(bStart.getDate() - 182);
+    setBase(null);
+    fetch(`/api/qb-data?action=pnl-detail&startDate=${ymd(bStart)}&endDate=${ymd(bEnd)}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((x) => x.json()).then((d) => { if (!d.error) setBase({ groups: parse(d), days: 182, rangeDays: Math.round((new Date(`${r.end}T12:00:00`) - s0) / 864e5) + 1 }); }).catch(() => {});
+  }, [token, range, ranges, bump, custom]);
 
   // Receipt check: look up each suggested fix's email receipt (same amount, ±4 days) so you can confirm before fixing.
   const fixList = (data || []).flatMap((g) => g.tx.map((x) => ({ ...x, from: g.account, fix: fixOf(g, x) }))).filter((x) => x.fix);
@@ -155,13 +165,46 @@ export default function QbTransactions({ token }) {
           </div>
           <select value={range} onChange={(e) => setRange(Number(e.target.value))} className="rounded-lg border border-border-subtle bg-card px-3 py-1.5 text-sm text-primary">
             {ranges.map((r, i) => <option key={r.label} value={i}>{r.label}</option>)}
+            <option value={-1}>Custom dates…</option>
           </select>
+          {range === -1 && (
+            <span className="flex items-center gap-1.5 text-sm text-secondary">
+              <input type="date" value={custom.start} max={custom.end} onChange={(e) => setCustom((c) => ({ ...c, start: e.target.value }))} className="rounded-lg border border-border-subtle bg-card px-2 py-1.5 text-sm text-primary" />
+              to
+              <input type="date" value={custom.end} min={custom.start} onChange={(e) => setCustom((c) => ({ ...c, end: e.target.value }))} className="rounded-lg border border-border-subtle bg-card px-2 py-1.5 text-sm text-primary" />
+            </span>
+          )}
         </div>
       </div>
       <p className="text-xs text-muted mt-1">Exactly what QuickBooks shows, same groups and totals. Green = in the typical range for a small landscaping company, red = above it, amber = below.</p>
       {err && <p className="mt-3 rounded-lg bg-red-500/10 text-red-400 px-3 py-2 text-sm">{err}</p>}
       {!err && !data && <p className="mt-3 text-sm text-muted">Loading transactions…</p>}
       {data && !shown.length && <p className="mt-3 text-sm text-muted">No transactions{needle ? ' match that search' : ''}.</p>}
+      {data && base && (() => {
+        // Compare each account to its usual pace (last 6 months, scaled to this range's length).
+        const sum = (gs) => { const m = {}; for (const g of gs) { const k = `${g.section}|${g.account}`; m[k] = { section: g.section, account: g.account, total: (m[k]?.total || 0) + g.tx.reduce((t, x) => t + x.amount, 0), tx: [...(m[k]?.tx || []), ...g.tx] }; } return m; };
+        const now = sum(data); const was = sum(base.groups); const k = base.rangeDays / base.days;
+        const notes = [];
+        for (const [key, a] of Object.entries(now)) {
+          const usual = (was[key]?.total || 0) * k;
+          const isIncome = /income/i.test(a.section) && !/expense/i.test(a.section);
+          const diff = a.total - usual;
+          if (isIncome) { if (Math.abs(diff) >= 1500 && usual > 0) notes.push({ bad: diff < 0, size: Math.abs(diff), text: `${a.account} ${diff < 0 ? 'down' : 'up'} ${money(Math.abs(diff))} vs usual (${money(a.total)} vs ~${money(usual)})` }); continue; }
+          if (diff >= 300 && a.total >= 1.5 * usual) {
+            const big = [...a.tx].sort((x, y) => y.amount - x.amount)[0];
+            notes.push({ bad: true, size: diff, text: `${a.account}: ${money(a.total)} vs usual ~${money(usual)}${big && big.amount >= 200 ? ` · biggest: ${big.name || big.memo || 'charge'} ${money(big.amount)} (${big.date})` : ''}` });
+          } else if (usual >= 500 && a.total <= 0.4 * usual) notes.push({ bad: false, size: usual - a.total, text: `${a.account}: only ${money(a.total)} vs usual ~${money(usual)}${a.total === 0 ? ' — missing a bill?' : ''}` });
+        }
+        notes.sort((x, y) => y.size - x.size);
+        return (
+          <div className="mt-4 rounded-xl border border-border-subtle bg-card p-4">
+            <p className="text-sm font-black text-primary">🔎 What's unusual here</p>
+            <p className="text-xs text-muted mb-2">Compared to your usual pace over the 6 months before these dates.</p>
+            {notes.length ? notes.slice(0, 8).map((x, i) => <p key={i} className={`text-sm ${x.bad ? 'text-red-400' : 'text-emerald-400'}`}>{x.bad ? '⚠️' : '✅'} {x.text}</p>)
+              : <p className="text-sm text-muted">Nothing out of the ordinary.</p>}
+          </div>
+        );
+      })()}
       {(() => {
         const fixes = (data || []).flatMap((g) => g.tx.map((x) => ({ ...x, from: g.account, fix: fixOf(g, x) }))).filter((x) => x.fix);
         if (!fixes.length) return null;
@@ -268,6 +311,12 @@ export default function QbTransactions({ token }) {
             {over.length > 0 && <><Head t="Expenses" sub="overhead: costs to run the business" /><div>{over.map(card)}</div></>}
             {(oinc.length > 0 || oexp.length > 0) && <><Line t="Net operating income" n={operating} /><Head t="Other income & expenses" sub="below the line in QuickBooks" />{oinc.map(card)}{oexp.map(card)}</>}
             <Line t="Net income" n={net} />
+            {income > 0 && (() => {
+              // Goal: 25% net before Jude pays himself (draws aren't an expense). Good ≥ 25, Okay 15–25, Rough < 15.
+              const p = (net / income) * 100;
+              const [lab, cls] = p >= 25 ? ['Good', 'text-emerald-300'] : p >= 15 ? ['Okay', 'text-amber-300'] : ['Rough', 'text-red-300'];
+              return <p className="mt-2 text-sm text-secondary">Goal: <b className="text-primary">25% net</b> (before paying yourself) · you're at <b className={cls}>{Math.round(p)}% · {lab}</b>{p < 25 ? ` · ${money(income * 0.25 - net)} short` : ''}</p>;
+            })()}
           </>
         );
       })()}

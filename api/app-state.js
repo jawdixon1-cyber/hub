@@ -482,18 +482,20 @@ function reorderEstimateSections(html) {
 // qual:<requestId>.answer (yes = qualified). Opens are counted in .views. No login.
 // Page content per service comes from Page templates (app_state range-templates; photos in range-tpl-img:<slug>),
 // falling back to RANGE_DEFAULTS below.
+const DISPOSAL_LABEL = { woods: 'Blown into the woods on your property', curb: 'Piled at the curb', haul: 'Full removal & haul away' };
+const DISPOSAL_SHORT = { woods: 'Blow into the woods', curb: 'Pile at the curb', haul: 'Full haul away' };
 const rangeSlug = (svc) => String(svc || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const RANGE_DEFAULTS = {
   'Leaf cleanup': {
     photoUrl: '/qual/leaf.webp', photoAlt: 'A Rock Hill lawn after a Hey Jude’s leaf cleanup',
-    included: ['Leaves cleared off your lawn', 'Leaves cleared out of your beds', 'Driveway, walkways & patio blown clean'], disposal: true,
+    included: ["🍂 Leaves cleared off your lawn — raked and blown clear", "🌿 Leaves cleared out of your beds — around your bushes and plants", "✨ Driveway, walkways & patio blown clean — the whole place looks sharp", "📹 After video if you're out of town — we text you a walk-through of the finished yard"], disposal: true,
     reviews: [
       { name: 'Craig K.', text: 'Jude was quick to respond to our request for a quote and delivered it within a few days… The communication was more than I expected.' },
       { name: 'Karin F.', text: 'The owner, Jude, is easy to work with and clearly cares about his customers and doing quality work.' },
       { name: 'Josh L.', text: 'He was very responsive and communicative, highly recommend this company.' },
     ],
     sections: [
-      { title: 'How it works', text: '1. Tap “Yes, that works” if the range works for you. It opens a text to Jude to set a time to swing by and talk about your property lines, any concerns, and what you want done.\n2. We confirm your exact price. You get it in writing before anything is scheduled.\n3. Your yard looks beautiful again. We pick a day and clear it all out: lawn, beds, driveway and walkways.' },
+      { title: 'How it works', text: '1. Tap yes.\n2. We send you a quote. Pay the 20% deposit to get on the schedule.\n3. We do the work.\n4. You get the full price after. It lands inside your range, depending on time on the job and fees like the landfill.' },
     ],
   },
 };
@@ -504,6 +506,10 @@ function baUrls(t, service) {
 async function rangeTemplate(db, service) {
   const { data } = await db.from('app_state').select('value').eq('key', 'range-templates').maybeSingle();
   const t = data?.value?.[service] || RANGE_DEFAULTS[service] || null;
+  // The old plain leaf list (never edited) → the new one with icons + the after video.
+  // Old "we swing by first" steps (never edited) → the no-visit flow: yes → 20% deposit → job → final price after.
+  if (t && (t.sections || []).some((x) => String(x.text || '').includes('set a time to swing by'))) t.sections = t.sections.map((x) => (String(x.text || '').includes('set a time to swing by') ? { ...x, text: RANGE_DEFAULTS['Leaf cleanup'].sections[0].text } : x));
+  if (t && service === 'Leaf cleanup' && JSON.stringify(t.included) === JSON.stringify(['Leaves cleared off your lawn', 'Leaves cleared out of your beds', 'Driveway, walkways & patio blown clean'])) t.included = RANGE_DEFAULTS[service].included;
   if (t) baUrls(t, service);
   if (t && t.hasPhoto) t.photoUrl = `/api/app-state?key=range-page&tplimg=${encodeURIComponent(rangeSlug(service))}&v=${encodeURIComponent(t.photoStamp || '')}`;
   return t;
@@ -512,9 +518,11 @@ function rangeSections(t, q) {
   if (!t) return { hero: '', top: '', ba: '', extra: '', after: '', revs: [] };
   const e = (x) => escHtml(x);
   const hero = '';
-  const ba = `${t.beforeUrl ? `<div class="ba ba-in" style="--p:50%"><img src="${e(t.afterUrl)}" alt="After"><div class="ba-b"><img src="${e(t.beforeUrl)}" alt="Before"></div><span class="ba-l">Before</span><span class="ba-r">${t.baMockup ? 'Mockup' : 'After'}</span><div class="ba-h"></div><input type="range" min="0" max="100" value="50" aria-label="Drag to compare before and after" oninput="this.parentNode.style.setProperty('--p',this.value+'%')"></div><p class="ba-tip" style="margin-bottom:18px">Drag to compare</p>` : ''}`;
+  const ba = `${t.beforeUrl ? `<div class="ba ba-in" style="--p:50%"><img src="${e(t.afterUrl)}" alt="After"><div class="ba-b"><img src="${e(t.beforeUrl)}" alt="Before"></div><span class="ba-l">Before</span><span class="ba-r">${t.baMockup ? 'Mockup' : 'After'}</span><div class="ba-h"></div><input type="range" min="0" max="100" value="50" aria-label="Drag to compare before and after" oninput="this.parentNode.style.setProperty('--p',this.value+'%')"></div><div style="height:18px"></div>` : ''}`;
   const top = t.photoUrl ? `<img class="hero hero-top" src="${e(t.photoUrl)}" alt="${e(t.photoAlt || '')}">` : ''; // page photo goes at the very top
-  const incl = [...(t.included || []).filter(Boolean), ...(t.disposal ? [q.disposal === 'curb' ? 'Piled neatly at the curb for city pickup' : 'Everything hauled away'] : [])];
+  const multi = (q.options || []).length > 1;
+  const one = (q.options || []).length === 1 ? q.options[0].k : q.disposal;
+  const incl = [...(t.included || []).filter(Boolean), ...(t.disposal && !multi ? [one === 'curb' ? '🧹 Piled neatly at the curb — ready for city pickup' : one === 'woods' ? '🌲 Blown into the woods — out of sight on your property' : '🚛 Hauled away — off your property, nothing to deal with'] : [])];
   const body = (txt) => {
     const lines = String(txt || '').split('\n');
     if (lines.filter((l) => l.trim()).every((l) => /^\s*\d+[.)]\s/.test(l))) {
@@ -523,7 +531,11 @@ function rangeSections(t, q) {
     return String(txt || '').split(/\n\s*\n/).filter((x) => x.trim()).map((x) => `<p class="p">${e(x.trim()).replace(/\n/g, '<br>')}</p>`).join('');
   };
   const revs = (t.reviews || []).filter((r) => String(r.text || '').trim());
-  const extra = `${incl.length ? `<h2 id="included">What&#8217;s included</h2><ul class="incl">${incl.map((x) => `<li>${e(x)}</li>`).join('')}</ul>` : ''}${(t.sections || []).filter((x) => x.title || x.text).map((x) => `${x.title ? `<h2>${e(x.title)}</h2>` : ''}${body(x.text)}`).join('')}`;
+  const extra = `${incl.length ? `<h2 id="included">What&#8217;s included</h2><ul class="incl">${incl.map((x) => {
+    const m = String(x).match(/^(\p{Extended_Pictographic}\uFE0F?)\s*(.*)$/u);
+    const [title, ...rest] = (m ? m[2] : String(x)).split(/\s+[—–-]\s+/);
+    return `<li${m ? ' class="ic"' : ''}>${m ? `<i>${m[1]}</i>` : ''}<b>${e(title)}</b></li>`; void rest; // titles only: no sub lines
+  }).join('')}</ul>` : ''}${(t.sections || []).filter((x) => x.title || x.text).map((x) => `${x.title ? `<h2>${e(x.title)}</h2>` : ''}${body(x.text)}`).join('')}`;
   const b = t.bottom || {};
   const after = b.title || b.text ? `<div class="plan">${b.title ? `<b>${e(b.title)}</b> ` : ''}${e(b.text || '')}${b.linkUrl ? ` <a href="${e(b.linkUrl)}">${e(b.linkText || 'Learn more →')}</a>` : ''}</div>` : '';
   return { hero, top, ba, extra, after, revs };
@@ -589,7 +601,8 @@ async function handleRangePage(req, res) {
   const preview = liveTpl ? String(req.body.service || '').slice(0, 60) : req.method === 'GET' && req.query.preview ? String(req.query.preview).slice(0, 60) : '';
   const row = !preview && /^[A-Za-z0-9_-]{20,}$/.test(token)
     ? (await db.from('app_state').select('key, value, org_id').like('key', 'qual:%').eq('value->>token', token).maybeSingle()).data : null;
-  const q = preview ? { client: 'Sample Client', street: '123 Main St', service: preview, low: 250, high: 400, note: req.query.note ? 'Your note to the client shows here.' : '', disposal: 'haul' } : row?.value;
+  const q = preview ? { client: 'Sample Client', street: '123 Main St', service: preview, low: 150, high: 400, note: req.query.note ? 'Your note to the client shows here.' : '', disposal: 'haul',
+    ...(/leaf/i.test(preview) && req.query.opts ? { options: [{ k: 'woods', low: 150, high: 250 }, { k: 'curb', low: 200, high: 300 }, { k: 'haul', low: 250, high: 400 }], dates: [{ label: 'Before Dec 18', off: 0 }, { label: 'Week of Jan 5', off: 50 }] } : {}) } : row?.value;
   if (!q || q.off || !(Number(q.high) > 0)) {
     if (req.method === 'POST') return res.status(404).json({ error: 'Not found' });
     return res.status(404).send('<!doctype html><meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:40px;text-align:center">This link is no longer active.</p>');
@@ -609,12 +622,15 @@ async function handleRangePage(req, res) {
     }
     const a = String(req.body?.answer || '');
     if (!['yes', 'high', 'no'].includes(a)) return res.status(400).json({ error: 'Pick an answer' });
-    const { error } = await save({ ...q, answer: { a, at: new Date().toISOString(), by: 'client' } });
+    const opt = a === 'yes' ? (q.options || []).find((o) => o.k === String(req.body?.pick || '')) : null;
+    const dt = a === 'yes' && Number.isInteger(req.body?.date) ? (q.dates || [])[req.body.date] : null;
+    const { error } = await save({ ...q, answer: { a, at: new Date().toISOString(), by: 'client', ...(opt ? { pick: opt.k } : {}), ...(dt ? { date: dt.label, off: dt.off || 0 } : {}) } });
     if (error) return res.status(500).json({ error: 'Could not save. Try again.' });
     {
       const { sendPush } = await import('../lib/push.js');
       const nm = String(q.client || 'A lead').split(' ')[0];
-      const what = { yes: `✅ ${nm} said YES to $${q.low}–$${q.high}`, high: `💸 ${nm} said it's more than expected`, no: `✋ ${nm} said not right now` }[a];
+      const off = dt?.off || 0; const lo = (opt?.low ?? q.low) - off; const hi = (opt?.high ?? q.high) - off;
+      const what = { yes: `✅ ${nm} said YES${opt ? ` · ${DISPOSAL_SHORT[opt.k]}` : ''}${dt ? ` · ${dt.label}` : ''}: $${lo}–$${hi}`, high: `✏️ ${nm} wants to revise the scope`, no: `✋ ${nm} said not right now` }[a];
       const { isAgentOn, logAgent } = await import('../lib/agents.js');
       if (await isAgentOn('estimate-alerts')) { logAgent('estimate-alerts', true, what); await sendPush({ title: what, body: `${q.service || 'Estimate'}${q.street ? ` · ${String(q.street).split(',')[0]}` : ''}`, url: '/work-leads', tag: `ans-${token}` }); }
     }
@@ -625,7 +641,10 @@ async function handleRangePage(req, res) {
   const street = escHtml(String(q.street || '').split(',')[0].trim());
   const service = escHtml(String(q.service || 'project').toLowerCase());
   const note = escHtml(String(q.note || '').trim()).replace(/\n/g, '<br>');
-  const answered = q.answer?.a || '';
+  const answered = q.answer?.a ? `${q.answer.a}${q.answer.pick ? `:${q.answer.pick}` : ''}` : '';
+  const opts = (q.options || []).filter((o) => o && o.low > 0);
+  const dts = (q.dates || []).filter((d) => d && d.label);
+  const choose = opts.length > 1 || dts.length > 0; // client picks (how + when), then one Yes button
   const tok = JSON.stringify(preview ? '' : token);
   let tpl = await rangeTemplate(db, q.service);
   if (liveTpl) {
@@ -653,18 +672,18 @@ async function handleRangePage(req, res) {
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">
 <style>
 .rh{position:relative;background:var(--bg)}
-.rh-bg{height:62vw;max-height:420px;background:center/cover no-repeat;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent)}
+.rh-bg{position:relative;height:85vw;max-height:520px;background:center top/cover no-repeat}.rh-bg:before{content:"";position:absolute;left:0;right:0;bottom:-1px;height:55%;background:linear-gradient(0deg,var(--bg) 0%,rgba(7,9,15,.85) 30%,rgba(7,9,15,.4) 65%,transparent 100%);z-index:1}
 .rh-in{position:relative;max-width:620px;margin:0 auto;padding:0 20px 6px}
 .rh-top{position:absolute;left:0;right:0;top:14px;z-index:2;max-width:1180px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;padding:0 16px}
 .rh-top img{height:40px;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}
 .rh-ph{background:rgba(7,9,15,.7);backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:999px;padding:7px 12px;font-size:13px;font-weight:700;text-decoration:none;color:#fff}
-.rh h1{text-align:left;margin:6px 0 10px;font-size:clamp(30px,8vw,56px)}
+.rh h1{text-align:left;margin:6px 0 10px;font-size:clamp(30px,8vw,56px);text-shadow:0 2px 18px rgba(0,0,0,.55)}.rh-lead{text-shadow:0 1px 10px rgba(0,0,0,.6)}
 .rh-lead{color:#e6e8ee;font-size:16px;margin:0 0 8px;max-width:520px}
 .rh .addr{text-align:left;margin:0 0 16px}
 .rh-ctas{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 .rh-btn,.rh-btn2{display:inline-flex;align-items:center;justify-content:center;border-radius:14px;padding:14px 20px;font-weight:800;text-decoration:none;font-size:16px}
 .rh-btn{background:var(--green);color:#0b1a00;box-shadow:0 10px 40px rgba(180,255,0,.25)}.rh-btn2{border:1.5px solid rgba(255,255,255,.25);color:#fff;background:rgba(255,255,255,.04)}
-@media (min-width:820px){.rh{min-height:640px;display:flex;align-items:center}.rh-bg{position:absolute;inset:0;height:auto;max-height:none;-webkit-mask-image:none;mask-image:none}.rh-bg:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(7,9,15,.92) 0%,rgba(7,9,15,.6) 50%,rgba(7,9,15,.2) 100%),linear-gradient(0deg,var(--bg) 0%,transparent 30%)}.rh-in{max-width:1100px;width:100%;padding:120px 40px 60px}.rh-top{top:24px;padding:0 40px}.rh-top img{height:52px}.rh h1{max-width:760px}}
+@media (min-width:820px){.rh{min-height:640px;display:flex;align-items:center}.rh-bg{position:absolute;inset:0;height:auto;max-height:none;-webkit-mask-image:none;mask-image:none}.rh-bg:before{display:none}.rh-bg:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(7,9,15,.55) 0%,rgba(7,9,15,.15) 55%,transparent 100%),linear-gradient(0deg,var(--bg) 0%,transparent 22%)}.rh-in{max-width:1100px;width:100%;padding:120px 40px 60px}.rh-top{top:24px;padding:0 40px}.rh-top img{height:52px}.rh h1{max-width:760px}}
 :root{--bg:#07090f;--card:#111621;--line:rgba(255,255,255,.1);--ink:#f6f3ee;--muted:#a9b0bf;--green:#B4FF00;--gold:#ffcf6b}
 *{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Poppins,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 a{color:inherit}
@@ -687,7 +706,7 @@ h2{font-size:clamp(24px,6vw,32px);line-height:1.1;letter-spacing:-.02em;margin:4
 .ba input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}
 .ba-tip{text-align:center;color:var(--muted);font-size:13px;margin:8px 0 0}.ba-in{border-radius:16px}
 .hero{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:20px;border:1px solid var(--line);margin:40px 0 0}.hero-top{margin:0 0 22px}
-.incl{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}.incl li{position:relative;padding-left:26px;font-size:15px;font-weight:600;color:var(--ink);line-height:1.3}.incl li:before{content:"✓";position:absolute;left:0;top:0;color:var(--green);font-weight:900}
+.incl{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:12px}.incl li{position:relative;padding:16px 16px 16px 44px;font-size:15px;color:var(--ink);line-height:1.3;background:var(--card);border:1px solid var(--line);border-radius:18px}.incl li:before{content:"✓";position:absolute;left:16px;top:16px;color:var(--green);font-weight:900}.incl li.ic{padding-left:62px}.incl li.ic:before{content:none}.incl li{display:flex;align-items:center;min-height:68px}.incl li i{position:absolute;left:14px;top:50%;margin-top:-18px;width:36px;height:36px;border-radius:12px;background:rgba(180,255,0,.12);display:flex;align-items:center;justify-content:center;font-style:normal;font-size:20px}.incl b{display:block;font-size:16px;font-weight:800;color:#fff}.incl span{display:block;margin-top:4px;color:var(--muted);font-size:14px}
 @media (max-width:420px){.incl{grid-template-columns:1fr}}
 .p{margin:0 0 12px;color:var(--muted);font-size:16px}
 .steps{list-style:none;counter-reset:n;margin:0;padding:0;display:grid;gap:12px}.steps li{counter-increment:n;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px 14px 56px;position:relative;color:var(--muted);font-size:15px}.steps li:before{content:counter(n);position:absolute;left:14px;top:12px;width:30px;height:30px;border-radius:50%;background:var(--green);color:#0b1a00;font-weight:900;display:flex;align-items:center;justify-content:center}.steps b{color:#fff}
@@ -702,6 +721,10 @@ button{font:inherit;cursor:pointer;border-radius:14px;padding:14px 16px;text-ali
 button b{display:block;font-size:16px}button small{display:block;opacity:.75;font-size:13px;font-weight:600}
 button.yes{background:var(--green);border-color:var(--green);color:#0b1a00;padding:17px 16px;box-shadow:0 10px 40px rgba(180,255,0,.3)}button.yes b{font-size:18px}
 .no2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.lbl{font-size:11px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin:18px 0 8px;text-align:left}
+.tot{margin:22px 0 4px;padding-top:18px;border-top:1px solid var(--line)}.tot .lbl{text-align:center}
+.opt i{width:18px;height:18px;border-radius:50%;border:1.5px solid rgba(255,255,255,.3);flex:none}.opt.sel i{border-color:var(--green);box-shadow:inset 0 0 0 4px #0b0e15;background:var(--green)}
+.opt span{flex:1}.opts{display:grid;gap:8px;margin:0}.opt.sel{border-color:rgba(180,255,0,.7);background:rgba(180,255,0,.06)}.opt{width:100%;color:var(--ink);display:flex;justify-content:space-between;align-items:center;gap:12px;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:14px;padding:14px 16px;text-align:left}.opt span{font-weight:600;font-size:15px;cursor:pointer}.opt b{font-size:15px;font-weight:700;color:#fff;white-space:nowrap;opacity:.85}.opt{cursor:pointer;padding:13px 16px!important}
 button.on{outline:3px solid #fff;outline-offset:2px}button:disabled{opacity:.6}
 .done{display:none;margin-top:14px;padding:14px;border-radius:14px;background:rgba(180,255,0,.1);border:1px solid rgba(180,255,0,.3);font-weight:600;text-align:center}
 .plan{margin-top:30px;padding:18px;border-radius:18px;background:var(--card);border:1px solid var(--line);font-size:15px;color:var(--muted);text-align:center}.plan b{color:#fff}.plan a{color:var(--green);font-weight:700;display:inline-block;margin-top:6px}
@@ -713,7 +736,6 @@ button.on{outline:3px solid #fff;outline-offset:2px}button:disabled{opacity:.6}
   <div class="rh-top"><img src="/logo.png" alt="Hey Jude's Lawn Care"><a class="rh-ph" href="tel:+18039027447">📞 (803) 902-7447</a></div>
   <div class="rh-in"${heroBg ? '' : ' style="padding-top:84px"'}>
     <h1>${first ? `${first}, here&#8217;s your ${service} estimate.` : `Here&#8217;s your ${service} estimate.`}</h1>
-    <p class="rh-lead">${heroBg ? 'This is your yard after we&#8217;re done. ' : ''}We clear it, clean it up and ${q.disposal === 'curb' ? 'pile it at the curb' : 'haul it away'}. All you do is say yes.</p>
     <div class="rh-ctas" style="margin-top:16px"><a class="rh-btn2" href="#included">What&#8217;s included</a><a class="rh-btn" href="#price">See my rough estimate ↓</a></div>
   </div>
 </section>
@@ -722,17 +744,17 @@ button.on{outline:3px solid #fff;outline-offset:2px}button:disabled{opacity:.6}
   ${hero}${extra}
   <h2 id="price">${first ? `${first}, here&#8217;s your rough estimate.` : 'Here&#8217;s your rough estimate.'}</h2>
   <div class="card">
-    ${ba}<p class="price">${money(q.low)} – ${money(q.high)}</p>
-    <p class="eyebrow" style="margin:0 0 10px">Your price range</p>
-    <p class="rough"><b style="color:#fff">This covers the areas in the photos you sent us.</b> It&#8217;s a range, not a final price. Your exact price comes in your quote before any work starts.</p>
+    ${ba}${choose ? `${opts.length > 1 ? `<p class="lbl">Leaves</p><div class="opts">${opts.map((o, i) => `<button type="button" class="opt pick${i === 0 ? ' sel' : ''}" data-k="${o.k}" data-lo="${o.low}" data-hi="${o.high}"><i></i><span>${escHtml(DISPOSAL_SHORT[o.k] || o.k)}</span><b>${money(o.low)}–${money(o.high)}</b></button>`).join('')}</div>` : ''}
+    ${dts.length ? `<p class="lbl">When</p><div class="opts">${dts.map((d, i) => `<button type="button" class="opt when${i === 0 ? ' sel' : ''}" data-i="${i}" data-off="${Number(d.off) || 0}"><i></i><span>${escHtml(d.label)}</span><b>${Number(d.off) ? `−${money(d.off)}` : ''}</b></button>`).join('')}</div>` : ''}
+    <div class="tot"><p class="lbl" style="margin:0">Your price</p><p class="price" id="total">${money(q.low)} – ${money(q.high)}</p></div>` : `<p class="price">${money(q.low)} – ${money(q.high)}</p>
+    <p class="eyebrow" style="margin:0 0 10px">Your price range</p>`}
+    <p class="rough">No visit needed. Final price lands in this range after the job.</p>
     ${note ? `<div class="note"><b>A note from Jude</b>${note}</div>` : ''}
-    <p class="eyebrow" style="text-align:center;margin:24px 0 4px;padding-top:20px;border-top:1px solid var(--line)">Does this range work for you?</p>
-    <p style="text-align:center;color:var(--muted);font-size:14px;margin:0 0 12px">Tap one to open a text to send Jude.</p>
-    <div class="btns">
-      <button class="yes" data-a="yes"><b>✅ Yes, that works</b><small>Let&#8217;s set a time to swing by</small></button>
+    <div class="btns" style="margin-top:22px">
+      ${choose ? `<button class="yes" data-a="yes"><b>Accept</b><small id="picksum">20% deposit holds your spot</small></button>` : `<button class="yes" data-a="yes"><b>Accept</b><small>20% deposit holds your spot</small></button>`}
       <div class="no2">
-        <button data-a="high"><b>More than I expected</b><small>No hard feelings</small></button>
-        <button data-a="no"><b>Not right now</b><small>We&#8217;ll stop following up</small></button>
+        <button data-a="high"><b>Revise scope</b></button>
+        <button data-a="no"><b>Decline</b></button>
       </div>
     </div>
     <div class="done" id="done"></div>
@@ -741,16 +763,23 @@ button.on{outline:3px solid #fff;outline-offset:2px}button:disabled{opacity:.6}
 </main>
 <div class="sticky" id="sticky"><span>Your rough price is ready<small>Based on your photos · scroll down to see it</small></span><a href="#price">See it ↓</a></div>
 <script>
-var T=${tok},MSG={yes:"Thanks! We'll text you soon to set up the next step.",high:"Thanks for letting us know! Jude will see this.",no:"No problem, thanks for letting us know. We won't keep following up."};
-function show(a){document.querySelectorAll('button[data-a]').forEach(function(b){b.classList.toggle('on',b.dataset.a===a)});var d=document.getElementById('done');d.textContent=MSG[a]||'';d.style.display=a?'block':'none'}
+var T=${tok},MSG={yes:"Thanks! Jude will text you the 20% deposit link to lock in your spot.",high:"Got it! Jude will text you to adjust the scope.",no:"No problem, thanks for letting us know. We won't keep following up."};
+function show(v){var a=String(v||'').split(':')[0],p=String(v||'').split(':')[1]||'';document.querySelectorAll('button[data-a]').forEach(function(b){b.classList.toggle('on',b.dataset.a===a&&(!b.dataset.pick||b.dataset.pick===p))});var d=document.getElementById('done');d.textContent=MSG[a]||'';d.style.display=a?'block':'none'}
 show(${JSON.stringify(answered)});
-document.querySelectorAll('.ba').forEach(function(ba){var inp=ba.querySelector('input'),stop=false,t0=null;function end(){stop=true}['pointerdown','touchstart','input'].forEach(function(ev){inp.addEventListener(ev,end,{passive:true})});function tick(t){if(stop)return;if(t0==null)t0=t;var p=50+28*Math.sin((t-t0)/600);ba.style.setProperty('--p',p+'%');inp.value=p;requestAnimationFrame(tick)}requestAnimationFrame(tick)});
+document.querySelectorAll('.ba').forEach(function(ba){var inp=ba.querySelector('input'),stop=false,t0=null;function end(){stop=true}['pointerdown','touchstart','input'].forEach(function(ev){inp.addEventListener(ev,end,{passive:true})});function tick(t){if(stop)return;if(t0==null)t0=t;var p=50+50*Math.sin((t-t0)/900);ba.style.setProperty('--p',p+'%');inp.value=p;requestAnimationFrame(tick)}requestAnimationFrame(tick)});
 (function(){var st=document.getElementById('sticky'),pr=document.getElementById('price');function f(){st.style.display=pr.getBoundingClientRect().top<innerHeight-40?'none':'flex'}addEventListener('scroll',f,{passive:true});addEventListener('resize',f);f()})();
 var me=/[?&]me=1/.test(location.search);try{if(localStorage.getItem('hub-me')==='1')me=true;if(me)localStorage.setItem('hub-me','1')}catch(e){}
 fetch(location.pathname.indexOf('/range/')===0?'/api/app-state?key=range-page&token='+encodeURIComponent(T):location.href,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({view:1,me:me})}).catch(function(){});
-var TXT={yes:${JSON.stringify(`Hi Jude, it's ${String(q.client || '').trim().split(/\s+/)[0] || 'me'}. The ${money(q.low)}–${money(q.high)} range for my ${String(q.service || 'project').toLowerCase()}${q.street ? ` at ${String(q.street).split(',')[0].trim()}` : ''} works for me. What's the next step?`).replace(/</g, '\\u003c')},high:${JSON.stringify(`Hi Jude, it's ${String(q.client || '').trim().split(/\s+/)[0] || 'me'}. The range for my ${String(q.service || 'project').toLowerCase()} is more than I expected. Is there anything we could adjust?`).replace(/</g, '\\u003c')},no:${JSON.stringify(`Hi Jude, it's ${String(q.client || '').trim().split(/\s+/)[0] || 'me'}. Not right now on the ${String(q.service || 'project').toLowerCase()}, but thanks for the estimate.`).replace(/</g, '\\u003c')}};
-document.querySelectorAll('button[data-a]').forEach(function(b){b.onclick=function(){var a=b.dataset.a;
-if(TXT[a]){if(T){fetch('/api/app-state?key=range-page&token='+encodeURIComponent(T),{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({answer:a})}).catch(function(){})}show(a);location.href='sms:+18039027447'+(/iPhone|iPad|Mac/.test(navigator.userAgent)?'&':'?')+'body='+encodeURIComponent(TXT[a]);return}
+var CH=${JSON.stringify({ choose, name: String(q.client || '').trim().split(/\s+/)[0] || 'me', street: q.street ? String(q.street).split(',')[0].trim() : '', svc: String(q.service || 'project').toLowerCase(), lo: q.low, hi: q.high, short: DISPOSAL_SHORT, dates: dts }).replace(/</g, '\u003c')};
+function $m(n){return '$'+Math.round(n).toLocaleString('en-US')}
+function cur(){var p=document.querySelector('.opt.pick.sel'),w=document.querySelector('.opt.when.sel'),off=w?+w.dataset.off:0,lo=p?+p.dataset.lo:CH.lo,hi=p?+p.dataset.hi:CH.hi;return{k:p?p.dataset.k:'',i:w?+w.dataset.i:-1,lo:lo-off,hi:hi-off}}
+function upd(){var c=cur(),t=document.getElementById('total');if(t)t.textContent=$m(c.lo)+' – '+$m(c.hi);var s=document.getElementById('picksum');if(s)s.textContent=[c.k?CH.short[c.k]:'',c.i>=0?CH.dates[c.i].label:''].filter(Boolean).join(' · ')+' · 20% deposit holds your spot'}
+document.querySelectorAll('.opt.pick,.opt.when').forEach(function(b){b.onclick=function(){var g=b.classList.contains('pick')?'.opt.pick':'.opt.when';document.querySelectorAll(g).forEach(function(x){x.classList.remove('sel')});b.classList.add('sel');upd()}});upd();
+var PICK=${JSON.stringify(Object.fromEntries(opts.map((o) => [o.k, `Hi Jude, it's ${String(q.client || '').trim().split(/\s+/)[0] || 'me'}. I'd like the ${DISPOSAL_SHORT[o.k].toLowerCase()} option (${money(o.low)}–${money(o.high)}) for my leaf cleanup${q.street ? ` at ${String(q.street).split(',')[0].trim()}` : ''}. What's the next step?`]))).replace(/</g, '\u003c')};
+var TXT={yes:${JSON.stringify(`Hi Jude, it's ${String(q.client || '').trim().split(/\s+/)[0] || 'me'}. The ${money(q.low)}–${money(q.high)} range for my ${String(q.service || 'project').toLowerCase()}${q.street ? ` at ${String(q.street).split(',')[0].trim()}` : ''} works for me. I'd like to get on the schedule.`).replace(/</g, '\\u003c')},high:${JSON.stringify(`Hi Jude, it's ${String(q.client || '').trim().split(/\s+/)[0] || 'me'}. The range for my ${String(q.service || 'project').toLowerCase()} is a bit more than I wanted. Can we adjust what's included to bring it down?`).replace(/</g, '\\u003c')},no:${JSON.stringify(`Hi Jude, it's ${String(q.client || '').trim().split(/\s+/)[0] || 'me'}. Not right now on the ${String(q.service || 'project').toLowerCase()}, but thanks for the estimate.`).replace(/</g, '\\u003c')}};
+document.querySelectorAll('button[data-a]').forEach(function(b){b.onclick=function(){var a=b.dataset.a,c=CH.choose&&a==='yes'?cur():null,pk=c?c.k:'',msg=TXT[a];
+if(c){msg="Hi Jude, it's "+CH.name+". I'd like to book my "+CH.svc+(CH.street?' at '+CH.street:'')+": "+[pk?CH.short[pk].toLowerCase():'',c.i>=0?CH.dates[c.i].label:''].filter(Boolean).join(', ')+" ("+$m(c.lo)+"–"+$m(c.hi)+"). Send me the deposit link to get on the schedule."}
+if(msg){if(T){fetch('/api/app-state?key=range-page&token='+encodeURIComponent(T),{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify(c?{answer:a,pick:pk,date:c.i>=0?c.i:null}:{answer:a})}).catch(function(){})}show(pk?a+':'+pk:a);location.href='sms:+18039027447'+(/iPhone|iPad|Mac/.test(navigator.userAgent)?'&':'?')+'body='+encodeURIComponent(msg);return}
 if(!T){show(a);return}b.disabled=true;
 fetch('/api/app-state?key=range-page&token='+encodeURIComponent(T),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({answer:a})}).then(function(r){if(!r.ok)throw 0;show(a)}).catch(function(){alert('Could not save. Please try again or text Jude.')}).finally(function(){b.disabled=false})}});
 </script></body></html>`;

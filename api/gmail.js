@@ -644,6 +644,34 @@ export async function scanLightsOrders(db, days = 60) {
     const s0 = ship[num] || (ship[num] = { delivered: 0, out: 0, otw: 0, at: 0 });
     s0[st] += 1; s0.at = Math.max(s0.at, h.at);
   }
+  // Carrier emails (UPS/FedEx/USPS "Delivered") only carry a tracking number. ShipStation's "your order has shipped"
+  // email links that tracking number to the order #, so: tracking → order → delivered.
+  try {
+    const cq = `newer_than:${days}d (from:shipstation.com OR from:ups.com OR from:fedex.com OR from:usps.com OR from:lightsatwholesale.com)`;
+    const { messages: cm = [] } = await gmail(db, account, `/messages?maxResults=60&q=${encodeURIComponent(cq)}`);
+    const full = await pool(cm, 6, async ({ id }) => {
+      const m = await gmail(db, account, `/messages/${id}?format=full`);
+      return { subject: header(m, 'Subject'), text: bodyText(m.payload) || '', at: Number(m.internalDate) };
+    });
+    const pers = await imapSearch(`newer_than:${days}d (from:shipstation.com OR from:ups.com OR from:fedex.com OR from:usps.com)`, 40).catch(() => []);
+    const mails = [...full.filter((x) => x && !x.error), ...pers.map((p) => ({ subject: p.subject, text: String(p.text || ''), at: p.at }))];
+    const TRK = /\b(1Z[0-9A-Z]{16}|\d{12}|\d{15}|\d{20,22}|9[234]\d{18,24})\b/g;
+    const tracks = (t) => [...new Set((String(t).match(TRK) || []))];
+    const byTrack = {};
+    for (const m of mails) {
+      const num = (`${m.subject} ${m.text}`.match(/order\s*\(?#\s?(\d{4,})/i) || [])[1];
+      if (num && /shipped|on the way|shipment/i.test(`${m.subject} ${m.text.slice(0, 400)}`)) for (const t of tracks(m.text)) byTrack[t] = num;
+    }
+    for (const m of mails) {
+      if (!/delivered/i.test(m.subject) || /out for delivery/i.test(m.subject)) continue;
+      for (const t of tracks(`${m.subject} ${m.text}`)) {
+        const num = byTrack[t]; if (!num) continue;
+        const s0 = ship[num] || (ship[num] = { delivered: 0, out: 0, otw: 0, at: 0 });
+        if (!s0.otw) s0.otw = 1;
+        s0.delivered = Math.max(s0.delivered, 1); s0.at = Math.max(s0.at, m.at);
+      }
+    }
+  } catch { /* carrier matching is a bonus; never break the order scan */ }
   const confirms = heads.filter((h) => h && !h.error && /confirm|thank you for your (order|purchase)|order #\S+ (placed|received)/i.test(h.subject) && !/^re:/i.test(h.subject));
   const found = await pool(confirms, 4, async ({ id, subject, from, at, text: ptext, personal: isP }) => {
     const m = isP ? { internalDate: at, threadId: '' } : await gmail(db, account, `/messages/${id}?format=full`);
