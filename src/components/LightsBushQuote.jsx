@@ -178,6 +178,7 @@ export default function LightsBushQuote({ onBack = null }) {
     try {
       const imgs = [];
       bushes.forEach((b, bi) => spacings.forEach((o) => { if (mocks[mk(b.id, o.spacing)]?.img) imgs.push([`${bi}:${n(o.spacing)}`, mocks[mk(b.id, o.spacing)].img]); }));
+      if (m.pieces && mocks.garland?.img) imgs.push(['g', mocks.garland.img]);
       const meta = {
         client: client?.name || q || '', color,
         options: m.options.map((o) => ({ name: o.name, spacing: n(o.spacing), price: o.price })),
@@ -355,13 +356,24 @@ export default function LightsBushQuote({ onBack = null }) {
       </section>
 
       <section className="space-y-2">
-        <p className="font-bold text-primary">4 · Garland <span className="text-xs font-normal text-muted">skip if none · added to every option</span></p>
+        <p className="font-bold text-primary">4 · Garland <span className="text-xs font-normal text-muted">skip if none · they can add it or not</span></p>
         <div className="flex items-center gap-2 flex-wrap text-sm text-secondary">
           <input type="number" min="0" inputMode="decimal" placeholder="feet" value={garlandFt} onChange={(e) => setGarlandFt(e.target.value)} className={small} /> ft
           {m.pieces > 0 && <span className="text-xs text-muted">= {m.pieces} × 9 ft · {money(m.garlandPrice)}</span>}
           <label className="flex items-center gap-1.5">$ per 9 ft <input type="number" min="0" value={perPiece} onChange={(e) => setPerPiece(e.target.value)} className={small} /></label>
           <input value={garlandWhere} onChange={(e) => setGarlandWhere(e.target.value)} className={`${box} flex-1 min-w-[200px]`} />
         </div>
+        {m.pieces > 0 && (
+          <div onDragOver={(e) => { e.preventDefault(); setDragOver('garland'); }} onDragLeave={() => setDragOver(null)}
+            onDrop={async (e) => { e.preventDefault(); setDragOver(null); const f = [...(e.dataTransfer?.files || [])].find((y) => y.type.startsWith('image/')); if (f) { const url = await shrink(f, 2048); setMocks((x) => ({ ...x, garland: { img: url } })); } }}
+            className={`rounded-xl border-2 border-dashed ${dragOver === 'garland' ? 'border-green-500 bg-green-500/10' : 'border-border-subtle'} p-2 max-w-md`}>
+            {mocks.garland?.img
+              ? <div className="space-y-1"><img src={mocks.garland.img} alt="Garland mockup" className="w-full rounded-lg" />
+                  <div className="flex gap-3 text-xs"><a href={mocks.garland.img} download="garland-mockup.jpg" className="text-muted underline">⬇ Download</a><button type="button" onClick={() => setMocks((x) => { const y = { ...x }; delete y.garland; return y; })} className="text-muted underline">Remove</button></div></div>
+              : <label className="block text-center text-sm text-muted py-6 cursor-pointer">Drop the garland mockup here (they see it on their link)
+                  <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { const url = await shrink(f, 2048); setMocks((x) => ({ ...x, garland: { img: url } })); } }} /></label>}
+          </div>
+        )}
       </section>
 
       <div className="rounded-2xl border border-border-subtle bg-card p-4 space-y-3">
