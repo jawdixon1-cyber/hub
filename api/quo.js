@@ -463,6 +463,14 @@ export default async function handler(req, res) {
     if (action === 'contacts' && req.method === 'POST') return await handleContacts(req, res);
     if (action === 'done' && req.method === 'POST') return await handleDone(req, res);
     if (action === 'call' && req.method === 'GET') return await handleCall(req, res);
+    if (action === 'hookcheck' && req.method === 'POST') {
+      const { handleHookCheck } = await import('../lib/hookCheck.js');
+      return await handleHookCheck(req, res);
+    }
+    if (action.startsWith('lightsbot')) {
+      const { handleLightsBot } = await import('../lib/lightsBot.js');
+      return await handleLightsBot(req, res, db, action);
+    }
     if (action.startsWith('manager')) {
       const { handleManager } = await import('../lib/manager.js');
       return await handleManager(req, res, db, action);

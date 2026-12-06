@@ -544,6 +544,18 @@ function ActionRow({ it, a, idx, busy, onSend, onMark, api }) {
     } catch (e) { setRedoErr(`Couldn't move it in Jobber: ${e.message}`); }
     setMoving(false);
   };
+  // Book a new assessment visit on their Jobber request (30 min, Eastern time).
+  const [booking, setBooking] = useState(false);
+  const book = async () => {
+    const [date, time] = moveTo.split('T');
+    setBooking(true); setRedoErr('');
+    try {
+      const r = await fetch('/api/jobber-data?action=request-action', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` }, body: JSON.stringify({ id: it.src.requestId, op: 'assessment', date, time: (time || '').slice(0, 5), minutes: 30 }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Error ${r.status}`);
+      onMark(it, idx, 'did');
+    } catch (e) { setRedoErr(`Couldn't book it in Jobber: ${e.message}`); }
+    setBooking(false);
+  };
   const link = a.type === 'estimate' ? { href: '/work-leads', label: 'Open Work leads' } : a.type === 'quote' ? { href: '/quotes?new=1', label: 'Make the quote' } : null;
   const sending = busy === `send-${it.srcId}-${idx}`;
   const blanks = /\[[^\]]+\]/.test(text);
@@ -570,6 +582,13 @@ function ActionRow({ it, a, idx, busy, onSend, onMark, api }) {
             <input type="datetime-local" value={moveTo} onChange={(e) => setMoveTo(e.target.value)} className="rounded-lg border border-border-subtle bg-transparent px-2 py-1.5 text-sm text-primary" />
             <button onClick={move} disabled={moving || !moveTo} className="flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold px-4 py-2 disabled:opacity-40">
               📅 {moving ? 'Moving…' : 'Move in Jobber'}
+            </button>
+          </>
+        ) : a.type === 'schedule' && it.src?.requestId ? (
+          <>
+            <input type="datetime-local" value={moveTo} onChange={(e) => setMoveTo(e.target.value)} className="rounded-lg border border-border-subtle bg-transparent px-2 py-1.5 text-sm text-primary" />
+            <button onClick={book} disabled={booking || !moveTo} className="flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold px-4 py-2 disabled:opacity-40">
+              📅 {booking ? 'Booking…' : 'Book in Jobber'}
             </button>
           </>
         ) : a.type === 'archive' && it.src?.requestId ? (
