@@ -2,6 +2,7 @@
 // shared with the client at /estimate/:token (no login).
 // le-meta:<id> = small row (client, phone, address, lines, range, token) · le-img:<id>:<photo|warm|multi> = { src }
 import { supabase } from './supabase';
+import { unHeic } from './heic';
 
 const PRICES_KEY = 'lights-quoter-prices-v2'; // same $/ft the Lights Quoter uses
 const DEFAULT_PRICES = { easy: '6', medium: '8', hard: '10', minimum: '600' };
@@ -42,12 +43,12 @@ export function toJpeg(src, max = 1600, q = 0.85) {
     img.src = src;
   });
 }
-export const fileToDataUrl = (file) => new Promise((resolve, reject) => {
+export const fileToDataUrl = async (f) => { const file = await unHeic(f); return new Promise((resolve, reject) => {
   const r = new FileReader();
   r.onload = () => resolve(r.result);
   r.onerror = () => reject(r.error);
   r.readAsDataURL(file);
-});
+}); };
 
 function newToken() {
   const b = new Uint8Array(18);

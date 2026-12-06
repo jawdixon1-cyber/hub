@@ -60,10 +60,11 @@ const runsOf = (angles, wire) => angles.flatMap((a) => (a.lines || []).map((l) =
 // Zip (jump) lines measured in Measure: feet + color for zip cord.
 const zipsOf = (angles) => angles.flatMap((a) => (a.jumps || []).map((j) => ({ ft: Number(j.feet) || 0, color: j.color || 'white' })));
 
-const WIZARD = ['', 'Discovery', 'Photos', 'Plan', 'Measure', 'Difficulty', 'Add-ons', 'Materials', 'Lights', 'Mockup', 'Dates', 'Present', 'Offers', 'Summary', 'Production'];
+const WIZARD = ['', 'Discovery', 'Photos', 'Plan', 'Measure', 'Difficulty', 'Upsells', 'Materials', 'Lights', 'Mockup', 'Dates', 'Present', 'Offers', 'Summary', 'Production'];
 // The order you walk the steps in. Step numbers stay the same (saved confirmations use them);
 // Materials (7) is shown inside Plan (3): one step, one lock, one Confirm (2026-11-12).
-const STEP_ORDER = [1, 2, 3, 4, 5, 7, 6, 9, 10, 12, 11, 13, 14]; // 14 Production: strands + team view // 11 Present (just the button), then 13 Summary (their decision, links, Jobber quote)
+const SHOW_PAIRS = false; // before/after box in Mockup: hidden for now (Jude 12-05)
+const STEP_ORDER = [1, 2, 3, 4, 5, 9, 6, 7, 10, 12, 11, 13, 14]; // Mockup ends Roofline (main photo for add-ons); Materials after Add-ons // 14 Production: strands + team view // 11 Present (just the button), then 13 Summary (their decision, links, Jobber quote)
 const _so = STEP_ORDER; // Materials (7) is its own step after Difficulty; Extras (6) replaced by Add-ons in Present; Lights (8) dropped — the Plan already shows the lines
 // Add-ons skip the sales steps: Photos → Plan → Measure → Materials → Summary (price + Jobber approval) → Production.
 const ADDON_ORDER = [2, 3, 4, 7, 13, 14];
@@ -1045,7 +1046,7 @@ export default function LightsQuoter() {
           [4, 'Measure', lines.length > 0 && lines.every((l) => Number(l.feet) > 0)],
           [5, 'Difficulty', q.roof > 0],
           [7, 'Materials', !!matOk],
-          [6, 'Add-ons', false],
+          [6, 'Upsells', false],
           [9, 'Mockup', previews.length > 0],
           [10, 'Dates', !!installDate && !!takedownDate],
           [12, 'Offers', false],
@@ -1060,7 +1061,7 @@ export default function LightsQuoter() {
           <div className="flex flex-wrap gap-1 rounded-xl border border-border-default bg-card p-1 shadow-lg">
             {(dealMeta.kind === 'addon'
               ? [['Add-on plan', [2, 3, 4, 7]], ['Approve', [13]], ['Production', [14]]]
-              : [['Meet', [1, 2]], ['Roofline', [3, 4, 5, 7]], ['Add-ons', [6]], ['Prep', [9, 10, 12]], ['Present', [11, 13]], ['Production', [14]]]).map(([group, ns], gi) => {
+              : [['Meet', [1, 2]], ['Roofline', [3, 4, 5, 9]], ['Upsells', [6]], ['Prep', [7, 10, 12]], ['Present', [11, 13]], ['Production', [14]]]).map(([group, ns], gi) => {
               const here = ns.includes(wstep);
               const allOk = ns.every((n) => n === 11 || n === 13 || n === 14 || isOk(n));
               return (
@@ -1271,7 +1272,7 @@ export default function LightsQuoter() {
       {/* Add-ons: anything besides the roofline they want quoted (trees, doors, garages…) + free extras.
           (Old per-photo Extras still count toward materials on quotes that have them.) */}
       <div className="rounded-xl border border-border-default bg-card p-4 space-y-3">
-        <StepHead n={6} title="Add-ons" sub="Anything besides the roofline they want quoted — trees, doors, garages, bushes." />
+        <StepHead n={6} title="Upsells" sub="Tap what they want. Then make the pictures." />
         <LightsAddons key={savedId || 'none'} quoteId={savedId} onMaterials={applyAddonMats} />
       </div>
         {nav(6)}
@@ -1359,11 +1360,13 @@ export default function LightsQuoter() {
       <div className={wstep === 9 ? 'space-y-5' : 'hidden'}>
       {/* Mockup: where the lights go, show photos for ChatGPT, client preview */}
       <LightsMockup part="mockup" angles={angles} setAngles={setAngles} client={client} previews={previews} setPreviews={setPreviews} designId={style} nightPhoto={nightPhoto} setNightPhoto={setNightPhoto} extras={extras} customColor={customColor} />
-      {/* Before / afters for the Present page — one per side */}
+      {/* Before / after photos: hidden for now (Jude 12-05). Saved pairs still show on Present. */}
+      {SHOW_PAIRS && (
       <div className="rounded-xl border border-border-default bg-card p-4 space-y-3">
         <p className="text-base font-bold text-primary">Before / after photos</p>
         <LightsPairs key={savedId || 'none'} quoteId={savedId} />
       </div>
+      )}
         {nav(9)}
       </div>
       <div className={wstep === 10 ? 'space-y-5' : 'hidden'}>
@@ -1416,7 +1419,7 @@ export default function LightsQuoter() {
             <StepHead title="Summary" sub="What they're getting." />
             <Row k="Light color">{design?.label || <span className="text-red-400">—</span>}</Row>
             <Row k="Feet">{ftTotal ? `${Math.round(ftTotal * 10) / 10} ft` : <span className="text-red-400">—</span>}</Row>
-            <Row k="Add-ons">{(ba?.addons || []).filter((a) => a.on !== false).length
+            <Row k="Upsells">{(ba?.addons || []).filter((a) => a.on !== false).length
               ? <ul className="space-y-0.5">{(ba?.addons || []).filter((a) => a.on !== false).map((a) => <li key={a.id}>{a.label}{a.sub ? <span className="text-muted font-normal"> · {a.sub}</span> : null}{Number(a.price) > 0 ? <span className="text-muted font-normal"> · {money(Number(a.price))}</span> : null}</li>)}</ul>
               : <span className="text-muted font-normal">None</span>}</Row>
             <Row k="What's included"><ul className="space-y-0.5">{included.map((x) => <li key={x}>{x}</li>)}</ul></Row>

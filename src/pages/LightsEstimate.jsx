@@ -131,7 +131,7 @@ export default function LightsEstimate() {
 
   // Paste a screenshot (⌘V) anywhere on the page = house photo.
   useEffect(() => {
-    const onPaste = (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/')); if (f) { e.preventDefault(); if (slot) putMockup(slot, f); else pickPhoto(f); } };
+    const onPaste = (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/') || /\.hei[cf]$/i.test(x.name)); if (f) { e.preventDefault(); if (slot) putMockup(slot, f); else pickPhoto(f); } };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
   });
@@ -399,7 +399,7 @@ I'm attaching 2 photos of the same house: the clean photo (edit this one) and a 
           </div>
 
           {/* 2. Photo */}
-          <div className="rounded-xl border border-card-border bg-card p-4 space-y-3" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); pickPhoto([...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/'))); }}>
+          <div className="rounded-xl border border-card-border bg-card p-4 space-y-3" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); pickPhoto([...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/') || /\.hei[cf]$/i.test(x.name))); }}>
             {!imgs.photo && <p className="text-xs text-muted">Drag a photo here, paste a screenshot (⌘V), or tap Add house photo.</p>}
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1.5 rounded-lg bg-surface-alt px-3 py-2 text-sm font-bold text-primary cursor-pointer">
@@ -548,7 +548,7 @@ I'm attaching 2 photos of the same house: the clean photo (edit this one) and a 
                         ))}
                       </div>
                     )}
-                    <div onClick={() => setSlot(k)} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); e.stopPropagation(); putMockup(k, [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/'))); }}
+                    <div onClick={() => setSlot(k)} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); e.stopPropagation(); putMockup(k, [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/') || /\.hei[cf]$/i.test(x.name))); }}
                       className={`block rounded-lg cursor-pointer ${slot === k ? 'ring-2 ring-sky-500' : ''}`}>
                       {imgs[k] ? <img src={imgs[k]} alt="" className="w-full rounded-lg" /> : <div className="aspect-video rounded-lg border-2 border-dashed border-card-border bg-surface-alt flex items-center justify-center text-center px-3 text-xs text-muted">{slot === k ? 'Press ⌘V to paste, or drop the image here' : 'Drop ChatGPT image here'}</div>}
                     </div>

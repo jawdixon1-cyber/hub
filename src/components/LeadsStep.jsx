@@ -322,7 +322,7 @@ function QualifyModal({ req, qual, orgId, onClose, onSaved }) {
                 const url = picUrl(k);
                 return (
                   <div key={k} className="space-y-1">
-                    <label onDragOver={(e) => { e.preventDefault(); setOver(k); }} onDragLeave={() => setOver('')} onDrop={(e) => { e.preventDefault(); setOver(''); pickPic(k, [...(e.dataTransfer?.files || [])].find((f) => f.type.startsWith('image/'))); }}
+                    <label onDragOver={(e) => { e.preventDefault(); setOver(k); }} onDragLeave={() => setOver('')} onDrop={(e) => { e.preventDefault(); setOver(''); pickPic(k, [...(e.dataTransfer?.files || [])].find((f) => f.type.startsWith('image/') || /\.hei[cf]$/i.test(f.name))); }}
                       className={`block aspect-[4/3] rounded-lg overflow-hidden cursor-pointer border-2 ${over === k ? 'border-brand bg-surface-alt' : url ? 'border-transparent' : 'border-dashed border-card-border bg-surface-alt'}`}>
                       {url ? <img src={url} alt="" className="w-full h-full object-cover" /> : <span className="h-full flex items-center justify-center text-center px-1 text-[11px] text-muted">{label}<br />drop here</span>}
                       <input type="file" accept="image/*" className="hidden" onChange={(e) => pickPic(k, e.target.files?.[0])} />

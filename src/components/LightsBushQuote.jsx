@@ -3,6 +3,7 @@ import { useAuth } from '../contexts/AuthContext';
 import JobberClientPicker from './JobberClientPicker';
 import { buildBushChatPrompt } from '../lib/lightsPrompt';
 import { drawBushGuides, loadImage } from '../lib/bushGuides';
+import { unHeic, isHeic } from '../lib/heic';
 
 // Lights → New quote → "Bushes only". One card per bush: its photo, how tall + all the way
 // around, and a wrap mockup of THAT bush at each spacing option (Good / Better / Best).
@@ -25,7 +26,8 @@ function bushStrands(b, spacing) {
 }
 
 // Phone photos are huge; shrink before saving / sending to the mockup maker.
-function shrink(file, max = 1536) {
+async function shrink(file, ...rest) { return shrinkRaw(await unHeic(file), ...rest); }
+function shrinkRaw(file, max = 1536) {
   return new Promise((ok, bad) => {
     const img = new Image();
     img.onload = () => {
@@ -289,7 +291,7 @@ export default function LightsBushQuote({ onBack = null }) {
           <div key={b.id} className={`rounded-2xl border bg-card p-3 space-y-3 ${dragOver === b.id ? 'border-brand ring-2 ring-brand' : 'border-border-subtle'}`}
             onDragOver={(e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); setDragOver(b.id); } }}
             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDragOver(null); }}
-            onDrop={(e) => { e.preventDefault(); setDragOver(null); const f = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/')); if (f) pickPhoto(b.id, f); }}>
+            onDrop={(e) => { e.preventDefault(); setDragOver(null); const f = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/') || isHeic(x)); if (f) pickPhoto(b.id, f); }}>
             <div className="flex items-start gap-3 flex-wrap">
               <label className="w-28 h-28 shrink-0 rounded-xl bg-surface-alt border border-dashed border-border-default overflow-hidden flex items-center justify-center text-xs text-muted text-center cursor-pointer hover:text-primary">
                 {photos[b.id] ? <img src={photos[b.id]} alt={bushName(b, i)} className="w-full h-full object-contain" /> : <span>📷<br />Drop or tap<br />to add photo</span>}
@@ -328,7 +330,7 @@ export default function LightsBushQuote({ onBack = null }) {
                   <div key={o.spacing + o.name} className="space-y-1">
                     <div className="aspect-square rounded-lg bg-surface-alt overflow-hidden flex items-center justify-center text-[11px] text-muted text-center p-1"
                       onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
-                      onDrop={async (e) => { e.preventDefault(); e.stopPropagation(); setDragOver(null); const f = [...(e.dataTransfer?.files || [])].find((y) => y.type.startsWith('image/')); if (f) { const url = await shrink(f, 2048); setMocks((z) => ({ ...z, [mk(b.id, o.spacing)]: { img: url } })); } }}>
+                      onDrop={async (e) => { e.preventDefault(); e.stopPropagation(); setDragOver(null); const f = [...(e.dataTransfer?.files || [])].find((y) => y.type.startsWith('image/') || isHeic(y)); if (f) { const url = await shrink(f, 2048); setMocks((z) => ({ ...z, [mk(b.id, o.spacing)]: { img: url } })); } }}>
                       {x.img ? <img src={x.img} alt={`${o.name} mockup`} onClick={() => setBig(x.img)} className="w-full h-full object-cover cursor-zoom-in" />
                         : x.busy ? 'Making… (~1 min)'
                         : x.err ? <span className="text-red-400">{x.err}</span>
@@ -365,7 +367,7 @@ export default function LightsBushQuote({ onBack = null }) {
         </div>
         {m.pieces > 0 && (
           <div onDragOver={(e) => { e.preventDefault(); setDragOver('garland'); }} onDragLeave={() => setDragOver(null)}
-            onDrop={async (e) => { e.preventDefault(); setDragOver(null); const f = [...(e.dataTransfer?.files || [])].find((y) => y.type.startsWith('image/')); if (f) { const url = await shrink(f, 2048); setMocks((x) => ({ ...x, garland: { img: url } })); } }}
+            onDrop={async (e) => { e.preventDefault(); setDragOver(null); const f = [...(e.dataTransfer?.files || [])].find((y) => y.type.startsWith('image/') || isHeic(y)); if (f) { const url = await shrink(f, 2048); setMocks((x) => ({ ...x, garland: { img: url } })); } }}
             className={`rounded-xl border-2 border-dashed ${dragOver === 'garland' ? 'border-green-500 bg-green-500/10' : 'border-border-subtle'} p-2 max-w-md`}>
             {mocks.garland?.img
               ? <div className="space-y-1"><img src={mocks.garland.img} alt="Garland mockup" className="w-full rounded-lg" />

@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Download, Sparkles, Maximize2, X, Copy, Check, Upload, FolderDown, Trash2, ChevronLeft, ChevronRight, Star } from 'lucide-react';
-import { buildShowImagePrompt, buildNightPrompt } from '../lib/lightsPrompt';
+import { buildShowImagePrompt } from '../lib/lightsPrompt';
+import { supabase } from '../lib/supabase';
 import { getPrepFolder, setPrepFolder } from '../lib/lightsStore';
 import { DESIGNS } from '../lib/lightsDesigns';
 import { extrasPromptLines } from '../lib/lightsExtras';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PlanOverlay, OutletMarks } from './LightsMarkup';
+import { unHeic, isHeic } from '../lib/heic';
+import { SimpleTrace } from './SimpleTrace';
+import { tracePhoto } from '../lib/tracePhoto';
 
 // One-line heads-up while the folder picker is open (window.alert would block the picker flow less than a toast).
 const alertOnce = (msg) => { try { window.alert(msg); } catch { console.warn(msg); } };
@@ -44,6 +48,7 @@ async function toJpeg(src, max = 1600) {
 
 // Photo + Jude's lines in one bright color, no labels.
 // Run colors for the ChatGPT bulb map — each run its own color so it knows where one ends and the next starts.
+const RUN_NAMES = ['red', 'blue', 'yellow', 'green', 'orange', 'purple', 'pink', 'light blue', 'white', 'brown'];
 const RUN_COLORS = ['#FF2D55', '#00C2FF', '#FFD60A', '#34C759', '#FF9500', '#BF5AF2', '#FF6BD5', '#64D2FF', '#FFFFFF', '#A2845E'];
 
 // n bulb spots along a run: one on every corner/peak (each bend you drew) and on both ends,
@@ -289,7 +294,37 @@ function LinesCard({ url, index, onOpen, name }) {
   );
 }
 
-function ShowCard({ side, index, picked, onPick }) {
+// Full screen: tap to zoom in where you tap (move to look around), ← → for the next photo.
+function LookBox({ photos, at, onAt, onPick, pickedAt, onClose }) {
+  const [zoom, setZoom] = useState(false);
+  const [o, setO] = useState('50% 50%');
+  useEffect(() => {
+    const k = (e) => { if (e.key === 'Escape') onClose(); if (e.key === 'ArrowRight') { setZoom(false); onAt((at + 1) % photos.length); } if (e.key === 'ArrowLeft') { setZoom(false); onAt((at - 1 + photos.length) % photos.length); } };
+    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
+  }, [at, photos.length, onAt, onClose]);
+  const p = photos[at];
+  const move = (e) => { const r = e.currentTarget.getBoundingClientRect(); setO(`${((e.clientX - r.left) / r.width) * 100}% ${((e.clientY - r.top) / r.height) * 100}%`); };
+  return (
+    <div className="fixed inset-0 z-[100] bg-black/95 flex flex-col" onClick={onClose}>
+      <div className="flex items-center gap-3 p-3 text-white" onClick={(e) => e.stopPropagation()}>
+        <span className="font-bold">Side {p.i + 1}</span>
+        <button onClick={() => { onPick(p.i); onClose(); }} className={`rounded-lg px-3 py-1.5 text-sm font-bold cursor-pointer ${pickedAt === p.i ? 'bg-brand text-on-brand' : 'bg-white/15 hover:bg-white/25'}`}>{pickedAt === p.i ? '★ Show photo' : '★ Use as show photo'}</button>
+        <span className="text-xs text-white/50 hidden sm:inline">Tap the photo to zoom</span>
+        <button onClick={onClose} className="ml-auto p-2 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer" title="Close (Esc)"><X size={20} /></button>
+      </div>
+      <div className="relative flex-1 overflow-hidden flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+        <img src={p.a.plain} alt="" onClick={() => setZoom(!zoom)} onMouseMove={zoom ? move : undefined}
+          className={`max-w-full max-h-full transition-transform duration-200 ${zoom ? 'cursor-zoom-out' : 'cursor-zoom-in'}`} style={{ transform: zoom ? 'scale(2.5)' : 'none', transformOrigin: o }} />
+        {photos.length > 1 && <>
+          <button onClick={() => { setZoom(false); onAt((at - 1 + photos.length) % photos.length); }} className="absolute left-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"><ChevronLeft size={28} /></button>
+          <button onClick={() => { setZoom(false); onAt((at + 1) % photos.length); }} className="absolute right-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"><ChevronRight size={28} /></button>
+        </>}
+      </div>
+    </div>
+  );
+}
+
+function ShowCard({ side, index, picked, onPick, onLook }) {
   return (
     <button
       onClick={onPick}
@@ -299,6 +334,7 @@ function ShowCard({ side, index, picked, onPick }) {
       <img src={side.plain} alt={`Side ${index + 1}`} className="w-full h-20 object-cover" />
       <span className="absolute bottom-1 left-1 text-[10px] font-semibold text-white bg-black/60 rounded px-1">Side {index + 1}</span>
       {picked && <span className="absolute top-1 right-1 rounded-full bg-brand text-on-brand text-[10px] font-black px-1.5 py-0.5 flex items-center gap-0.5"><Star size={10} fill="currentColor" /> Show</span>}
+      {onLook && <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); onLook(); }} title="See it big" className="absolute top-1 left-1 rounded-full bg-black/60 text-white w-6 h-6 flex items-center justify-center hover:bg-black/80"><Maximize2 size={12} /></span>}
     </button>
   );
 }
@@ -313,7 +349,6 @@ export default function LightsMockup({ angles, setAngles, client, previews = [],
   const [customLocal, setCustom] = useState(() => localStorage.getItem('lights-mockup-custom') || '');
   const custom = customColor ?? customLocal; // the quote's custom colors (typed in Discovery)
   const [status, setStatus] = useState('');
-  const [copied, setCopied] = useState(false);
   const design = DESIGNS.find((d) => d.id === designId) || DESIGNS[0];
   const [lineUrls, setLineUrls] = useState({}); // side index -> lines photo
   const [galleryAt, setGalleryAt] = useState(-1);
@@ -354,19 +389,20 @@ export default function LightsMockup({ angles, setAngles, client, previews = [],
   // ONE show photo (the one ChatGPT edits): the ticked one, else the first photo.
   // ChatGPT also gets EVERY side's lines photo so it knows where bulbs go all around the house.
   const showSide = withPhoto.find(({ a }) => a.show) || withPhoto[0];
+  const [lookAt, setLookAt] = useState(-1); // full-screen look at a photo
   const picked = showSide ? [showSide] : [];
   const guideSides = withPhoto.filter(({ a, i }) => a.lines.length || extrasOn(i).length);
+  // Straight lines drawn on the show photo — picture only, never counted in feet/bulbs/materials.
+  const [tracing, setTracing] = useState(false);
+  const traced = showSide && (showSide.a.trace || []).length ? showSide.a.trace : null;
+  const saveTrace = (lines) => { setAngles((as) => as.map((a, j) => (j === showSide.i ? { ...a, trace: lines } : a))); setTracing(false); };
   const pickShow = (i) => setAngles((as) => as.map((a, j) => ({ ...a, show: j === i })));
+  const runList = guideSides.map(({ a, i }) => `lines-side${i + 1}: ${a.lines.map((l, li) => `${RUN_NAMES[li % RUN_NAMES.length]} run = ${Math.round(Number(l.feet) || 0)} bulbs`).join(', ')}`).filter((x) => !/: $/.test(x));
   const bulbs = guideSides.reduce((t, { a }) => t + a.lines.reduce((u, l) => u + Math.round(Number(l.feet) || 0), 0), 0);
-  const prompt = () => buildShowImagePrompt(design.id, designId === 'custom' ? custom : '', showSide ? showSide.i + 1 : 1, guideSides.map(({ i }) => i + 1), extrasPromptLines(extras));
+  const prompt = () => buildShowImagePrompt(design.id, designId === 'custom' ? custom : '', showSide ? showSide.i + 1 : 1, guideSides.map(({ i }) => i + 1), extrasPromptLines(extras), { night: !!nightPhoto, bulbs, runList, traced: !!traced });
 
-  const copyPrompt = async () => {
-    await navigator.clipboard.writeText(prompt());
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
 
-  // Saves the show photo + every side's lines photo + prompt.txt into <chosen folder>/<client>-lights/
+  // Saves the show photo + every side's lines photo into <chosen folder>/<client>-lights/
   // and copies the prompt. If the folder can't be used, falls back to plain downloads so it never does nothing.
   const prep = async (forceNew = false) => {
     if (!picked.length) { setStatus('error:add a house photo in section 1 first'); return; }
@@ -424,9 +460,10 @@ export default function LightsMockup({ angles, setAngles, client, previews = [],
           })(), 15000);
         } catch (e) { console.warn('[prep] write failed, downloading', name, e); folder = null; where = `Downloads (folder didn't work: ${e.message})`; downloadUrl(url, `${sub}-${name}`); await wait(300); }
       };
-      await save(showSide.a.plain, `show-photo-side${showSide.i + 1}.jpg`);
-      for (const { a, i } of guideSides) await save(await linesPhoto(a, true, extrasOn(i)), `lines-side${i + 1}.jpg`);
-      await save(URL.createObjectURL(new Blob([prompt()], { type: 'text/plain' })), 'prompt.txt');
+      if (nightPhoto) await save(nightPhoto, 'night-show-photo.jpg'); else await save(showSide.a.plain, `show-photo-side${showSide.i + 1}.jpg`);
+      if (traced) await save(await tracePhoto(showSide.a.plain, traced), 'lines-show-photo.jpg');
+      else for (const { a, i } of guideSides) await save(await linesPhoto(a, true, extrasOn(i)), `lines-side${i + 1}.jpg`);
+      // (no prompt.txt — the prompt gets pasted into ChatGPT, the file was never used)
       try { window.focus(); await navigator.clipboard.writeText(prompt()); } catch { /* Copy prompt button covers it */ }
       setStatus(`done:${where}`);
       setTimeout(() => setStatus((st) => (st.startsWith('done:') ? '' : st)), 8000);
@@ -439,10 +476,10 @@ export default function LightsMockup({ angles, setAngles, client, previews = [],
   const [over, setOver] = useState(false);
   const [previewAt, setPreviewAt] = useState(-1);
   const addPreviews = async (files) => {
-    const imgs = [...(files || [])].filter((f) => f.type.startsWith('image/'));
+    const imgs = [...(files || [])].filter((f) => f.type.startsWith('image/') || isHeic(f));
     const added = [];
     for (const f of imgs) {
-      const u = URL.createObjectURL(f);
+      const u = URL.createObjectURL(await unHeic(f));
       try { added.push({ id: `${Date.now()}-${added.length}`, image: await toJpeg(u) }); } finally { URL.revokeObjectURL(u); }
     }
     if (added.length) setPreviews((p) => [...p, ...added]);
@@ -459,12 +496,26 @@ export default function LightsMockup({ angles, setAngles, client, previews = [],
 
   const done = previews.length > 0;
   const [nightOver, setNightOver] = useState(false);
-  const [nightCopied, setNightCopied] = useState(false);
-  const copyNight = async () => { await navigator.clipboard.writeText(buildNightPrompt()); setNightCopied(true); setTimeout(() => setNightCopied(false), 2000); };
+  // 🌙 One button: the AI turns the show photo into night (no lights on at all).
+  const [nightBusy, setNightBusy] = useState(false);
+  const [nightErr, setNightErr] = useState('');
+  const makeNight = async () => {
+    if (!showSide?.a?.plain || !setNightPhoto) return;
+    setNightBusy(true); setNightErr('');
+    try {
+      const { data } = await supabase.auth.getSession();
+      const image = await toJpeg(showSide.a.plain, 1600);
+      const r = await fetch('/api/lights-mockup', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data?.session?.access_token || ''}` }, body: JSON.stringify({ mode: 'nightshow', image, quoteId: new URLSearchParams(window.location.search).get('q') || '' }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.image) throw new Error(d.error || `Error ${r.status}`);
+      setNightPhoto(await toJpeg(d.image, 1600));
+    } catch (e) { setNightErr(e.message || 'Didn’t work'); }
+    setNightBusy(false);
+  };
   const addNight = async (files) => {
-    const f = [...(files || [])].find((x) => x.type.startsWith('image/'));
+    const f = [...(files || [])].find((x) => x.type.startsWith('image/') || isHeic(x));
     if (!f || !setNightPhoto) return;
-    const u = URL.createObjectURL(f);
+    const u = URL.createObjectURL(await unHeic(f));
     try { setNightPhoto(await toJpeg(u)); } finally { URL.revokeObjectURL(u); }
   };
   const prepped = status.startsWith('done:');
@@ -523,74 +574,63 @@ export default function LightsMockup({ angles, setAngles, client, previews = [],
 
   return (
     <div className="space-y-4">
-      {/* Status + what they picked */}
-      <div className={`rounded-xl border-2 p-4 flex items-center gap-4 flex-wrap ${done ? 'border-border-brand bg-brand-light' : 'border-yellow-400/60 bg-yellow-400/10'}`}>
-        <div className="flex-1 min-w-0">
-          <p className={`text-xl font-bold ${done ? 'text-brand-text-strong' : 'text-yellow-300'}`}>{done ? `✓ Mockup done · ${previews.length} photo${previews.length === 1 ? '' : 's'}` : 'Mockup not made yet'}</p>
-          <p className="text-sm text-secondary mt-0.5">Do the steps below. It takes about 2 minutes.{setNightPhoto && <> · Night photo: <b className={nightPhoto ? 'text-brand-text' : 'text-yellow-300'}>{nightPhoto ? 'done' : 'not yet'}</b></>}</p>
-        </div>
-        <div className="flex items-center gap-2 rounded-lg bg-card border border-border-default px-3 py-2">
-          <span className="text-xs text-muted">They picked</span>
-          {design.colors.length > 0 && <span className="flex -space-x-1">{design.colors.map((c) => <span key={c} className="w-4 h-4 rounded-full ring-1 ring-black/40" style={{ background: c }} />)}</span>}
-          <span className="text-sm font-bold text-primary">{designId === 'custom' ? (custom || 'Custom') : design.label}</span>
-        </div>
+      {/* What they picked */}
+      <div className="flex items-center gap-2 rounded-lg bg-card border border-border-default px-3 py-2 w-fit">
+        <span className="text-xs text-muted">They picked</span>
+        {design.colors.length > 0 && <span className="flex -space-x-1">{design.colors.map((c) => <span key={c} className="w-4 h-4 rounded-full ring-1 ring-black/40" style={{ background: c }} />)}</span>}
+        <span className="text-sm font-bold text-primary">{designId === 'custom' ? (custom || 'Custom') : design.label}</span>
       </div>
       {designId === 'custom' && (
         <input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Describe the custom colors — e.g. alternating blue and cool white"
           className="w-full rounded-lg border border-border-strong bg-card px-3 py-2 text-sm text-primary outline-none focus:ring-2 focus:ring-ring-brand placeholder:text-placeholder-muted" />
       )}
 
-      {bigStep(1, 'Prep the photos', 'Tap the photo you want as the show image, then hit Prep. It saves that photo plus every side\'s bulb map, and copies the prompt.', prepped || done, !withPhoto.length ? (
+      {bigStep(1, 'Pick the show photo', 'Tap the photo clients will see.', prepped || done, !withPhoto.length ? (
         <p className="text-sm text-muted">Add photos in step 2 first.</p>
       ) : (
         <>
-          <div className="flex gap-2 flex-wrap">
-            {withPhoto.map(({ a, i }) => <ShowCard key={i} side={a} index={i} picked={showSide?.i === i} onPick={() => pickShow(i)} />)}
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {withPhoto.map(({ a, i }, k) => <ShowCard key={i} side={a} index={i} picked={showSide?.i === i} onPick={() => pickShow(i)} onLook={() => setLookAt(k)} />)}
           </div>
+          {showSide?.a?.plain && <img src={showSide.a.plain} alt="Show photo" onClick={() => setLookAt(Math.max(0, withPhoto.findIndex(({ i }) => i === showSide.i)))} title="See it big" className="w-full max-w-xl rounded-lg border-2 border-border-brand cursor-zoom-in" />}
+          {showSide?.a?.plain && (
+            <button onClick={() => setTracing(true)} className={`inline-flex items-center gap-2 rounded-xl px-5 py-3 text-base font-bold cursor-pointer ${traced ? 'border border-border-strong text-secondary hover:text-primary' : 'bg-brand text-on-brand hover:bg-brand-hover'}`}>
+              {traced ? <><Check size={18} /> {traced.length} lines drawn · fix</> : <>✏️ Draw where the lights go</>}
+            </button>
+          )}
+          {tracing && showSide && <SimpleTrace photo={showSide.a.plain} initial={showSide.a.trace || []} onDone={saveTrace} onClose={() => setTracing(false)} />}
+          {lookAt >= 0 && withPhoto[lookAt] && <LookBox photos={withPhoto} at={lookAt} onAt={setLookAt} onPick={pickShow} pickedAt={showSide?.i} onClose={() => setLookAt(-1)} />}
           {guideSides.some(({ i }) => guideUrls[i]) && (
-            <div className="space-y-1.5">
-              <p className="text-sm font-semibold text-primary">What ChatGPT gets: every side's bulb map <span className="font-normal text-muted">· {guideSides.length} side{guideSides.length === 1 ? '' : 's'} · a dot for every bulb · {bulbs} bulbs total</span></p>
+            <details className="space-y-1.5">
+              <summary className="text-xs text-muted cursor-pointer">What ChatGPT gets: {guideSides.length} bulb map{guideSides.length === 1 ? '' : 's'} · {bulbs} bulbs</summary>
               {/* Small previews — tap one to open it full size */}
               <div className="flex gap-2 flex-wrap">
                 {guideSides.filter(({ i }) => guideUrls[i]).map(({ i }) => (
                   <button key={i} onClick={() => setOpenGuide(openGuide === i ? null : i)} title="Tap to see it big" className="cursor-pointer">
-                    <img src={guideUrls[i]} alt={`Side ${i + 1} guide`} className={`h-28 w-auto rounded-lg border-2 ${openGuide === i ? 'border-brand' : 'border-border-default hover:border-brand'}`} />
+                    <img src={guideUrls[i]} alt={`Side ${i + 1} guide`} className={`h-12 w-auto rounded border ${openGuide === i ? 'border-brand' : 'border-border-default hover:border-brand'}`} />
                   </button>
                 ))}
               </div>
               {openGuide !== null && guideUrls[openGuide] && (
                 <img src={guideUrls[openGuide]} alt="" onClick={() => setOpenGuide(null)} className="w-full rounded-lg border border-border-default cursor-zoom-out" />
               )}
-            </div>
+            </details>
           )}
-          <div className="flex items-center gap-3 flex-wrap">
-            <button onClick={() => prep(false)} disabled={status === 'Saving…'} className={`inline-flex items-center gap-2 rounded-xl text-base font-bold px-6 py-3 disabled:opacity-50 cursor-pointer transition-colors ${prepped ? 'bg-emerald-500 text-white' : 'bg-brand text-on-brand hover:bg-brand-hover'}`}>
-              {status === 'Saving…' ? <>Saving…</>
-                : prepped ? <><Check size={18} /> Saved + prompt copied</>
-                : <><FolderDown size={18} /> Prep for ChatGPT</>}
-            </button>
-            {window.showDirectoryPicker && <button onClick={() => prep(true)} className="text-xs text-muted hover:text-primary cursor-pointer">Change folder</button>}
-            {status && (
-              <span className={`text-sm ${status.startsWith('error:') ? 'text-red-500 font-semibold' : 'text-secondary'}`}>
-                {prepped ? `✓ Saved to ${status.slice(5)}` : status.startsWith('error:') ? `Didn't save: ${status.slice(6)}` : status}
-              </span>
-            )}
-          </div>
         </>
       ))}
 
-      {setNightPhoto && bigStep(2, 'Night photo — the "before"', 'Their house at night with NO lights. Open ChatGPT, attach the clean photo Prep saved, paste the night prompt, send — then drop the result here.', !!nightPhoto, (
+      {setNightPhoto && bigStep(2, 'Night photo — the "before"', 'Tap the button — it makes the night photo from your show photo (~1 min).', !!nightPhoto, (
         <>
           <div className="flex items-center gap-3 flex-wrap">
-          <a href="https://chatgpt.com/" target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-xl bg-primary text-surface text-base font-bold px-6 py-3 hover:opacity-90"><Sparkles size={18} /> Open ChatGPT</a>
-          <button onClick={copyNight} className="inline-flex items-center gap-2 rounded-xl border border-border-strong text-base font-semibold text-secondary hover:text-primary px-5 py-3 cursor-pointer">
-            {nightCopied ? <><Check size={16} className="text-brand-text" /> Night prompt copied</> : <><Copy size={16} /> Copy night prompt</>}
+          <button onClick={makeNight} disabled={nightBusy || !showSide?.a?.plain} className="inline-flex items-center gap-2 rounded-xl bg-primary text-surface text-base font-bold px-6 py-3 hover:opacity-90 cursor-pointer disabled:opacity-60">
+            {nightBusy ? '🌙 Making it… (~1 min)' : nightPhoto ? '🌙 Make it again' : '🌙 Make night photo'}
           </button>
+          {nightErr && <span className="text-sm text-red-400">Didn’t work: {nightErr}</span>}
           </div>
           {nightPhoto ? (
             <div className="space-y-1.5">
               <img src={nightPhoto} alt="House at night" className="w-full max-w-xl rounded-lg border border-border-default" />
-              <button onClick={() => setNightPhoto('')} className="inline-flex items-center gap-1 text-xs text-muted hover:text-red-500 cursor-pointer"><Trash2 size={13} /> Remove</button>
+              <button onClick={() => { if (window.confirm('Delete the night photo?')) setNightPhoto(''); }} className="inline-flex items-center gap-1 text-xs text-muted hover:text-red-500 cursor-pointer"><Trash2 size={13} /> Remove</button>
             </div>
           ) : (
             <label
@@ -606,15 +646,14 @@ export default function LightsMockup({ angles, setAngles, client, previews = [],
           )}
         </>
       ))}
-      {bigStep(3, 'Lit-up photo — the "after"', 'The mockup with their lights. Open ChatGPT, attach the photos Prep saved, paste the lights prompt, send — then drop the results here.', done, (
+      {bigStep(3, 'Lit-up photo — the "after"', 'Tap the button. Attach the photos it saved, paste, send. Drop the result here.', done, (
         <>
           <div className="flex items-center gap-3 flex-wrap">
-            <a href="https://chatgpt.com/" target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-xl bg-primary text-surface text-base font-bold px-6 py-3 hover:opacity-90">
-              <Sparkles size={18} /> Open ChatGPT
-            </a>
-            <button onClick={copyPrompt} className="inline-flex items-center gap-2 rounded-xl border border-border-strong text-base font-semibold text-secondary hover:text-primary px-5 py-3 cursor-pointer">
-              {copied ? <><Check size={16} className="text-brand-text" /> Copied</> : <><Copy size={16} /> Copy lights prompt</>}
+            <button onClick={async () => { await prep(false); window.open('https://chatgpt.com/', '_blank', 'noopener'); }} disabled={status === 'Saving…'} className={`inline-flex items-center gap-2 rounded-xl text-base font-bold px-6 py-3 disabled:opacity-50 cursor-pointer ${prepped ? 'bg-emerald-500 text-white' : 'bg-brand text-on-brand hover:bg-brand-hover'}`}>
+              {status === 'Saving…' ? <>Saving…</> : prepped ? <><Check size={18} /> Saved + copied — attach the folder's photos, paste</> : <><FolderDown size={18} /> Prep for ChatGPT + open it</>}
             </button>
+            {window.showDirectoryPicker && <button onClick={() => prep(true)} className="text-xs text-muted hover:text-primary cursor-pointer">Change folder</button>}
+            {status && !prepped && <span className={`text-sm ${status.startsWith('error:') ? 'text-red-500 font-semibold' : 'text-secondary'}`}>{status.startsWith('error:') ? `Didn't save: ${status.slice(6)}` : status}</span>}
           </div>
           <label
             onDragOver={(e) => { e.preventDefault(); setOver(true); }}

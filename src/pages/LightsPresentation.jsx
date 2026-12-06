@@ -6,6 +6,7 @@ import { useAppStoreOptional } from '../store/AppStoreContext';
 import { DESIGNS } from '../lib/lightsDesigns';
 import { addonTotals, pricedAddons } from '../lib/lightsAddonMath';
 import { PlanOverlay, OutletMarks } from '../components/LightsMarkup';
+import HouseShowcase from '../components/HouseShowcase';
 
 // Client-facing presentation for one lights quote — shown full screen on the
 // laptop/iPad at the meeting. Built to close: hero mockup, before/after, what
@@ -91,23 +92,51 @@ function DatesCalendar({ install, takedown }) {
   );
 }
 
-// Drag to compare their house today vs. lit up.
-// Starts on the right (all dark) — drag left to light it up.
-function BeforeAfter({ before, after }) {
-  const [pos, setPos] = useState(97);
+// Line plans: one photo at a time, smaller, with ‹ › arrows and dots.
+function PlanCarousel({ sides }) {
+  const [i, setI] = useState(0);
+  const n = sides.length; const k = Math.min(i, n - 1);
   return (
-    // Sized to the screen height so the whole photo fits with the heading + bottom bar (4:3 photos).
-    <div className="relative mx-auto rounded-3xl overflow-hidden shadow-2xl select-none" style={{ maxWidth: 'min(100%, calc((100vh - 300px) * 4 / 3))' }}>
-      <img src={after} alt="After" className="block w-full aspect-[4/3] object-cover" />
-      <img src={before} alt="Before" className="absolute inset-0 w-full h-full object-cover" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }} />
-      <div className="absolute inset-y-0 w-1 bg-white shadow-[0_0_20px_rgba(0,0,0,0.6)] pointer-events-none" style={{ left: `${pos}%` }}>
-        <span className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 left-1/2 w-12 h-12 rounded-full bg-white text-black flex items-center justify-center text-lg font-black shadow-xl">⇆</span>
+    <div className="max-w-2xl mx-auto space-y-3">
+      <div className="relative">
+        <LinesPhoto key={k} side={sides[k]} />
+        {n > 1 && (
+          <>
+            <button type="button" onClick={() => setI((k - 1 + n) % n)} aria-label="Previous" className="absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 backdrop-blur text-white text-2xl font-bold cursor-pointer hover:bg-black/80">‹</button>
+            <button type="button" onClick={() => setI((k + 1) % n)} aria-label="Next" className="absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 backdrop-blur text-white text-2xl font-bold cursor-pointer hover:bg-black/80">›</button>
+          </>
+        )}
       </div>
-      <span className="absolute top-4 left-4 rounded-full bg-black/60 px-3 py-1 text-xs font-bold uppercase tracking-wide">Today</span>
-      {pos < 85 && <span className="absolute top-4 right-4 rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wide" style={{ background: RED }}>With Hey Jude's</span>}
-      {pos >= 85 && <span className="absolute bottom-5 right-6 rounded-full bg-white text-black px-4 py-2 text-sm font-bold shadow-xl pointer-events-none animate-pulse">← Drag to light it up</span>}
-      <input type="range" min="0" max="100" value={pos} onChange={(e) => setPos(Number(e.target.value))}
-        className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize" aria-label="Compare before and after" />
+      {n > 1 && (
+        <div className="flex justify-center gap-2">
+          {sides.map((_, j) => <button key={j} type="button" onClick={() => setI(j)} aria-label={`Photo ${j + 1}`} className={`h-2.5 rounded-full cursor-pointer transition-all ${j === k ? 'w-6 bg-white' : 'w-2.5 bg-white/30'}`} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// A wall light switch next to their house: flip it up → the lights fade on; down → off.
+function BeforeAfter({ before, after }) {
+  const [on, setOn] = useState(false);
+  const flip = () => setOn((v) => !v);
+  return (
+    <div className="flex flex-col md:flex-row items-center justify-center gap-6 select-none">
+      <div onClick={flip} className="relative rounded-3xl overflow-hidden shadow-2xl cursor-pointer w-full" style={{ maxWidth: 'min(100%, calc((100vh - 300px) * 4 / 3))' }}>
+        <img src={after} alt="With Hey Jude's" className="block w-full aspect-[4/3] object-cover" />
+        <img src={before} alt="Today" className="absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ease-out" style={{ opacity: on ? 0 : 1 }} />
+        <span className="absolute top-4 left-4 rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wide transition-colors" style={{ background: on ? RED : 'rgba(0,0,0,.6)' }}>{on ? "With Hey Jude's" : 'Today'}</span>
+      </div>
+      {/* The switch plate */}
+      <button type="button" onClick={flip} aria-label={on ? 'Turn the lights off' : 'Turn the lights on'} className="shrink-0 flex flex-col items-center gap-3 cursor-pointer">
+        <span className="relative w-24 h-40 rounded-2xl bg-gradient-to-b from-[#f4f2ec] to-[#dcd8cf] shadow-[0_10px_30px_rgba(0,0,0,.6),inset_0_1px_0_#fff] grid place-items-center">
+          <span className="absolute top-2.5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[#b9b4a8] shadow-inner" />
+          <span className="absolute bottom-2.5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[#b9b4a8] shadow-inner" />
+          <span className="relative w-10 h-24 rounded-lg bg-[#cfcac0] shadow-[inset_0_2px_6px_rgba(0,0,0,.35)] overflow-hidden">
+            <span className="absolute left-0.5 right-0.5 h-[52%] rounded-md bg-gradient-to-b from-white to-[#e9e5dc] shadow-[0_3px_6px_rgba(0,0,0,.35)] transition-all duration-200 ease-out" style={{ top: on ? '3%' : '45%' }} />
+          </span>
+        </span>
+      </button>
     </div>
   );
 }
@@ -185,6 +214,8 @@ export default function LightsPresentation({ share = false }) {
       setJq({ state: 'done', ...d });
     } catch (e) { setJq({ state: 'error', error: e.message }); }
   }; // free extras for this client: [{ title, sub }]
+  const [showcase, setShowcase] = useState(''); // main photo for the tap-to-light add-ons
+  const [tour, setTour] = useState(null); // { src, stops, poster } — one fly-around video
   // Client's link: the server sends only this quote's page (pictures as links, one per image).
   useEffect(() => {
     if (!share) return;
@@ -199,6 +230,8 @@ export default function LightsPresentation({ share = false }) {
         if (ba.heroY !== undefined && ba.heroY !== '' && ba.heroY !== null) setHeroY(Number(ba.heroY));
         setOffers((ba.offers || []).filter((x) => x.on !== false && Number(x.amount) > 0));
         setPairs(ba.pairs || []);
+        setShowcase(ba.showcase || '');
+        setTour(ba.tour || null); if (ba.tour?.src) setAddOn({});
       })
       .catch(() => setFailed(true));
   }, [share, token]);
@@ -216,7 +249,7 @@ export default function LightsPresentation({ share = false }) {
       if (v.heroY !== undefined && v.heroY !== '') setHeroY(Number(v.heroY));
       setOffers(Array.isArray(v.offers) ? v.offers.filter((x) => x.on !== false && Number(x.amount) > 0) : []);
       // …then the photos (slower) fill in.
-      const keys = [...(v.pairs || []).flatMap((x) => [x.before, x.after]), ...a0.map((x) => x.photo)].filter((k) => typeof k === 'string' && k.startsWith('lq-img:'));
+      const keys = [v.showcase, v.allOn, ...(v.pairs || []).flatMap((x) => [x.before, x.after]), ...a0.flatMap((x) => [x.photo, x.layer])].filter((k) => typeof k === 'string' && k.startsWith('lq-img:'));
       const imgs = {};
       if (keys.length) {
         const { data: rows } = await supabase.from('app_state').select('key, value').in('key', keys);
@@ -224,7 +257,9 @@ export default function LightsPresentation({ share = false }) {
       }
       const src = (k) => (typeof k === 'string' && k.startsWith('lq-img:') ? imgs[k] || '' : k);
       setPairs((v.pairs || []).map((x) => ({ ...x, before: src(x.before), after: src(x.after) })).filter((x) => x.before && x.after));
-      setAddons(a0.map((x) => ({ ...x, photo: src(x.photo) })));
+      setAddons(a0.map((x) => ({ ...x, photo: src(x.photo), layer: src(x.layer) })));
+      setShowcase(src(v.showcase) || '');
+      setTour(v.tour?.src ? { ...v.tour, poster: src(v.tour.posterKey || v.allOn) || '' } : null); if (v.tour?.src) setAddOn({});
     })().catch(() => {});
   }, [id, share]);
   useEffect(() => {
@@ -241,6 +276,8 @@ export default function LightsPresentation({ share = false }) {
   const mockups = [...(q?.previews || []).map((p) => p.image).filter(Boolean), ...pairs.map((x) => x.after)];
   const hero = mockups[0] || sides[0]?.plain || '';
   // Before = the house at night with no lights (from ChatGPT) — falls back to the daytime photo.
+  const [roofOn, setRoofOn] = useState(true);
+  const hasShowcase = (!!showcase && addons.some((x) => x.layer && x.box)) || !!tour?.src; // Roofline switch on the side (look only — the roofline is the main quote)
   const before = q?.nightPhoto || sides.find((a) => a.show)?.plain || sides[0]?.plain || '';
   // On Jude's own screen: price straight from the feet × his $/ft (same math as the Quoter's Difficulty step),
   // so a $/ft or difficulty change shows here right away. The client's link uses the saved total.
@@ -254,7 +291,7 @@ export default function LightsPresentation({ share = false }) {
   const roof = Number(q?.quoted) || livePrice || Number(q?.total) || 0;
   const basePrice = roof > 0 ? roof + bump : 0; // + any price bump (folded in, not shown separately)
   const pickedAddons = addons.filter((x) => addOn[x.id]);
-  const fullPrice = basePrice > 0 ? basePrice + pickedAddons.reduce((t, x) => t + Number(x.price), 0) : 0;
+  const fullPrice = basePrice > 0 ? (roofOn ? basePrice : 0) + pickedAddons.reduce((t, x) => t + Number(x.price), 0) : 0; // Roofline switch off = roofline not in the total
   const offerLines = offers.map((o) => ({ ...o, off: o.kind === 'free' ? 0 : o.kind === '%' ? fullPrice * Number(o.amount) / 100 : Number(o.amount) }));
   const offerOff = Math.min(fullPrice, offerLines.reduce((t, o) => t + o.off, 0));
   const price = fullPrice - offerOff;
@@ -296,7 +333,6 @@ export default function LightsPresentation({ share = false }) {
             <div className="absolute inset-0 bg-gradient-to-t from-[#0b0b0d] via-[#0b0b0d]/30 to-transparent pointer-events-none" />
             <div className="absolute inset-x-0 bottom-0 px-6 pb-10">
               <div className="max-w-5xl mx-auto space-y-4">
-                <p className="text-sm font-extrabold uppercase tracking-[0.3em]" style={{ color: GREEN }}>Designed for your home</p>
                 <h1 className="text-5xl sm:text-7xl font-extrabold tracking-tight leading-[0.95]">
                   {last ? <>The {last} {(q?.homeWord || 'home').trim()},<br />lit up for Christmas.</> : <>Your {(q?.homeWord || 'home').trim()},<br />lit up for Christmas.</>}
                 </h1>
@@ -313,12 +349,40 @@ export default function LightsPresentation({ share = false }) {
           </section>
 
           <div className="max-w-5xl mx-auto px-6 pb-40 space-y-24 pt-10">
+            {/* One of our real installs (Jude's Instagram video) */}
+            <section className="space-y-6">
+              <div className="text-center space-y-4">
+                <h2 className="text-4xl font-extrabold">Trusted by your neighbors</h2>
+                <div className="grid grid-cols-4 gap-3 max-w-3xl mx-auto">
+                  {[['5.0★', 'on Google'], ['201', 'Google reviews'], ['300+', 'local homes served'], ['$1M', 'liability coverage']].map(([a, b]) => (
+                    <div key={b}><p className="text-3xl sm:text-5xl font-extrabold">{a}</p><p className="text-xs sm:text-sm text-white/55 mt-1">{b}</p></div>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap justify-center items-start gap-5 max-w-5xl mx-auto">
+                {['/reviews/r1.jpg', '/reviews/r2.jpg'].map((u) => (
+                  <img key={u} src={u} alt="Google review" className="w-full sm:w-[calc(50%-10px)] max-w-[440px] rounded-3xl shadow-2xl" />
+                ))}
+              </div>
+              <div className="grid sm:grid-cols-3 gap-4 max-w-5xl mx-auto">
+                {['https://heyjudeslawncare.com/wp-content/uploads/2026/11/hero-real-install.jpg', '/lights-jobs/job-3.jpg', '/lights-jobs/job-1.jpg'].map((u) => (
+                  <img key={u} src={u} alt="One of our installs" className="w-full aspect-[4/3] object-cover rounded-3xl border border-white/10" />
+                ))}
+              </div>
+              <div className="flex flex-wrap justify-center gap-6">
+                {['DgJPisLBEd8'].map((id) => (
+                  <div key={id} className="w-full max-w-[400px] rounded-3xl overflow-hidden bg-white shadow-2xl">
+                    <iframe src={`https://www.instagram.com/p/${id}/embed`} title="Hey Jude's install" className="w-full h-[700px] border-0" loading="lazy" scrolling="no" allowFullScreen />
+                  </div>
+                ))}
+              </div>
+            </section>
+
             {/* Before / after */}
-            {pairs.length > 0 ? (
+            {tour?.src ? null : pairs.length > 0 ? (
               <section className="space-y-6">
                 <div className="text-center">
-                  <h2 className="text-4xl font-extrabold">Drag to see the difference</h2>
-                  <p className="text-white/60 mt-2">Your house today → your house this Christmas.</p>
+                  <h2 className="text-4xl font-extrabold">Flip the switch</h2>
                 </div>
                 {/* Pairs that share the same "before" photo are color options for one view: one slider + a button per look. */}
                 {pairs.reduce((gs, x) => { const g = gs.find((y) => y.before === x.before); if (g) g.items.push(x); else gs.push({ before: x.before, items: [x] }); return gs; }, []).map((g, gi, gs) => {
@@ -344,8 +408,7 @@ export default function LightsPresentation({ share = false }) {
             ) : before && mockups[0] && (
               <section className="space-y-6">
                 <div className="text-center">
-                  <h2 className="text-4xl font-extrabold">Drag to see the difference</h2>
-                  <p className="text-white/60 mt-2">Your house today → your house this Christmas.</p>
+                  <h2 className="text-4xl font-extrabold">Flip the switch</h2>
                 </div>
                 <BeforeAfter before={before} after={mockups[0]} />
               </section>
@@ -368,11 +431,8 @@ export default function LightsPresentation({ share = false }) {
               <section className="space-y-6">
                 <div>
                   <h2 className="text-4xl font-extrabold">Every line, planned and color-matched</h2>
-                  <p className="text-white/60 mt-2">Every bulb, wire and outlet mapped before we touch a ladder — run cleanly and safely to your power, done the right way.</p>
                 </div>
-                <div className="space-y-6">
-                  {lined.map((s, i) => <LinesPhoto key={i} side={s} />)}
-                </div>
+                <PlanCarousel sides={lined} />
                 {/* What goes on it — pictures only (no feet or counts, so they can't do $/ft math and shop it). */}
                 {parts.length > 0 && (
                   <div className="space-y-3 pt-2">
@@ -469,10 +529,16 @@ export default function LightsPresentation({ share = false }) {
             {basePrice > 0 && addons.length > 0 && (
               <section className="space-y-6">
                 <div className="text-center">
-                  <h2 className="text-4xl sm:text-5xl font-extrabold">Make it the best</h2>
-                  <p className="text-white/60 mt-2">Tap to add or remove — your price updates below.</p>
+                  <h2 className="text-4xl sm:text-5xl font-extrabold">Take the tour</h2>
                 </div>
-                <div className={`grid gap-5 sm:grid-cols-2 ${addons.length === 3 ? 'lg:grid-cols-3' : ''}`}>
+                {hasShowcase && (
+                  <div className="relative left-1/2 -translate-x-1/2 w-[min(1500px,96vw)] flex gap-4 items-stretch">
+                    <div className="flex-1 min-w-0">
+<HouseShowcase roof={basePrice > 0 ? { price: basePrice } : null} onRoof={() => setRoofOn((v) => !v)} tour={tour} base={showcase} dark={q?.nightPhoto || ''} roofOn={roofOn} items={addons} on={addOn} onToggle={(aid) => setAddOn((m) => ({ ...m, [aid]: !m[aid] }))} />
+                    </div>
+                  </div>
+                )}
+                <div className={`grid gap-5 sm:grid-cols-2 ${addons.length === 3 ? 'lg:grid-cols-3' : ''} ${tour?.src ? 'hidden' : ''}`}>
                   {addons.map((x) => {
                     const on = !!addOn[x.id];
                     return (
@@ -504,6 +570,22 @@ export default function LightsPresentation({ share = false }) {
                   <p className="text-white/60 mt-2">Install, maintenance, takedown &amp; storage included every year.</p>
                 </div>
                 {/* (Offers aren't announced on the page — Jude says them; the price below already includes them.) */}
+                {/* Pick what you want lit — tap to add/remove, price beside each */}
+                <div className="max-w-md mx-auto space-y-2">
+                  <p className="text-sm font-bold uppercase tracking-wide text-white/50 text-center">What do you want lit?</p>
+                  {[...(basePrice > 0 ? [{ id: '__roof', label: 'Roofline', price: basePrice }] : []), ...addons.filter((x) => Number(x.price) > 0)].map((x) => {
+                    const on = x.id === '__roof' ? roofOn : !!addOn[x.id];
+                    return (
+                      <button key={x.id} type="button" onClick={() => (x.id === '__roof' ? setRoofOn((v) => !v) : setAddOn((m) => ({ ...m, [x.id]: !m[x.id] })))}
+                        className={`w-full flex items-center gap-3 rounded-2xl border-2 px-4 py-3.5 text-left cursor-pointer transition-colors ${on ? 'bg-white/[.06]' : 'border-white/10 bg-transparent'}`} style={on ? { borderColor: GREEN } : undefined}>
+                        <span className="w-7 h-7 rounded-lg grid place-items-center text-lg font-extrabold shrink-0" style={on ? { background: GREEN, color: '#000' } : { border: '2px solid rgba(255,255,255,.3)' }}>{on ? '✓' : ''}</span>
+                        <span className="flex-1 text-lg font-bold">{x.label}</span>
+                        <span className="text-lg font-extrabold" style={{ color: on ? GREEN : 'rgba(255,255,255,.6)' }}>{money(Number(x.price))}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <div className="grid gap-5 sm:grid-cols-3 items-stretch">
                   {PLANS.map((t) => {
                     const per = price * (1 - t.off);
@@ -530,6 +612,24 @@ export default function LightsPresentation({ share = false }) {
                   })}
                 </div>
 
+                {/* Their invoice: what's on + plan → this season's total + 50% deposit */}
+                {(() => {
+                  const t = PLANS.find((x) => x.years === plan) || PLANS[0];
+                  const rows = [...(roofOn && basePrice > 0 ? [['Roofline lights', basePrice]] : []), ...pickedAddons.map((x) => [x.label, Number(x.price)]), ...offerLines.filter((o) => o.off > 0).map((o) => [o.label || 'Special offer', -o.off])];
+                  const season = price * (1 - t.off);
+                  return (
+                    <div className="max-w-md mx-auto rounded-3xl border border-white/10 bg-white/[.04] p-6 space-y-2">
+                      <p className="text-sm font-bold uppercase tracking-wide text-white/50">Your order</p>
+                      {rows.map(([l, v], i) => (
+                        <div key={i} className="flex justify-between text-base"><span className="text-white/80">{l}</span><span className={v < 0 ? 'font-bold' : 'font-semibold'} style={v < 0 ? { color: GREEN } : undefined}>{v < 0 ? `−${money(-v)}` : money(v)}</span></div>
+                      ))}
+                      {t.off > 0 && <div className="flex justify-between text-base"><span className="text-white/80">{t.label} ({Math.round(t.off * 100)}% off)</span><span className="font-bold" style={{ color: GREEN }}>−{money(price * t.off)}</span></div>}
+                      <div className="flex justify-between border-t border-white/10 pt-3 text-xl font-extrabold"><span>This season</span><span>{money(season)}</span></div>
+                      <div className="flex justify-between text-lg font-extrabold" style={{ color: GREEN }}><span>50% deposit today</span><span>{money(season / 2)}</span></div>
+                    </div>
+                  );
+                })()}
+
                 {/* The ask */}
                 <div className="text-center space-y-4 pt-4">
                   <button onClick={makeJobberQuote}
@@ -551,16 +651,6 @@ export default function LightsPresentation({ share = false }) {
           {/* Sticky bottom bar */}
           {/* (No sticky price bar at the bottom — the price only shows in "Pick your plan".) */}
         </>
-      )}
-
-      {/* Photo rail on the side — tap to see any photo big */}
-      {q && gallery.length > 0 && (
-        <div className="hidden md:flex fixed right-3 top-1/2 -translate-y-1/2 z-30 flex-col gap-2 max-h-[70vh] overflow-y-auto rounded-2xl bg-black/50 backdrop-blur p-2">
-          {gallery.map((src, i) => (
-            <img key={i} src={src} alt="" onClick={() => setBig(src)}
-              className={`w-20 h-14 rounded-lg object-cover cursor-pointer border-2 transition-all hover:scale-105 ${big === src ? 'border-white' : 'border-transparent opacity-80 hover:opacity-100'}`} />
-          ))}
-        </div>
       )}
 
       {/* Yes! */}

@@ -110,6 +110,7 @@ export default defineConfig({
       registerType: 'autoUpdate',
       workbox: {
         navigateFallback: '/index.html',
+        globIgnores: ['**/heic-to-*.js'], // big HEIC converter: load on demand, don't precache
         // pages served by the API (client estimate pages + lead form) must reach the server, not the app shell
         navigateFallbackDenylist: [/^\/api\//, /^\/e(\/|$)/, /^\/estimate\//, /^\/range\//, /^\/bushes\//, /^\/q\//, /^\/rough-/, /^\/lights-start/, /^\/refer\//],
         skipWaiting: true,

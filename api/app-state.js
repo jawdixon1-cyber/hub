@@ -348,7 +348,10 @@ async function handleLightsPresent(req, res) {
     ba: {
       heroY: ba.heroY, adjust: ba.adjust, perks: ba.perks || [], offers: ba.offers || [],
       pairs: (ba.pairs || []).map((x) => ({ label: x.label || '', before: kUrl(x.before), after: kUrl(x.after) })).filter((x) => x.before && x.after),
-      addons: pricedAddons(ba.addons, ba.perStrand).map((x) => ({ id: x.id, label: x.label, sub: x.sub, price: x.price, strands: x.strands, on: x.on, photo: kUrl(x.photo) })),
+      showcase: kUrl(ba.showcase),
+      tour: ba.tour?.src && /^https:\/\//.test(ba.tour.src) ? { src: ba.tour.src, stops: ba.tour.stops || {}, poster: kUrl(ba.tour.posterKey || ba.allOn) } : null,
+      addons: pricedAddons(ba.addons, ba.perStrand).map((x) => ({ id: x.id, label: x.label, sub: x.sub, price: x.price, strands: x.strands, on: x.on, photo: kUrl(x.photo), layer: kUrl(x.layer),
+        box: x.box && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(Number(x.box[k]))) ? { x: +x.box.x, y: +x.box.y, w: +x.box.w, h: +x.box.h } : null })),
     },
     supplies,
   });

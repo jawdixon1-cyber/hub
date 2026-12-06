@@ -1,3 +1,4 @@
+import { unHeic } from './heic';
 // Strands for the crew view: each drawn plan line is one strand. Figures out what touches what
 // (other strands, zip cords, power) and the install order: start at the power, work outward.
 
@@ -242,7 +243,8 @@ const PALETTE = ['#00DF00', '#38BDF8', '#F472B6', '#FACC15', '#A78BFA', '#FB923C
 export const strandColor = (rank) => PALETTE[(rank - 1) % PALETTE.length];
 
 // Shrink a camera photo: ≤1280px JPEG (~150 KB) to draw on + a ~20 KB thumbnail → { data, thumb, w, h }.
-export function shrinkPhoto(file) {
+export async function shrinkPhoto(file, ...rest) { return shrinkPhotoRaw(await unHeic(file), ...rest); }
+function shrinkPhotoRaw(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();

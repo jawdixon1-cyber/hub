@@ -445,8 +445,26 @@ async function handleDone(req, res) {
   return res.json({ ok: true });
 }
 
+// Quo webhook (message.received): anyone who texts just "ILY" to a Quo line gets "ILYT" back, 24/7.
+// No login (Quo calls it); the URL carries a secret kept in app_state quo-ily-hook. Each message id answers once.
+async function handleIlyHook(req, res, db) {
+  const { data: cfg } = await db.from('app_state').select('value').eq('key', 'quo-ily-hook').maybeSingle();
+  if (!cfg?.value?.secret || req.query?.k !== cfg.value.secret) return res.status(401).json({ error: 'bad key' });
+  if (cfg.value.on === false) return res.json({ ok: true, off: true });
+  const o = req.body?.data?.object || {};
+  if (req.body?.type !== 'message.received' || o.direction === 'outgoing') return res.json({ ok: true, skip: 'type' });
+  const text = String(o.text ?? o.body ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  if (text !== 'ily') return res.json({ ok: true, skip: 'text' });
+  const seen = (cfg.value.seen || []);
+  if (!o.id || seen.includes(o.id)) return res.json({ ok: true, skip: 'dup' });
+  await db.from('app_state').update({ value: { ...cfg.value, seen: [o.id, ...seen].slice(0, 200) }, updated_at: new Date().toISOString() }).eq('key', 'quo-ily-hook');
+  await quo('/messages', { method: 'POST', body: JSON.stringify({ content: 'ILYT', from: o.phoneNumberId, to: [o.from] }) });
+  return res.json({ ok: true, replied: true });
+}
+
 export default async function handler(req, res) {
   const db = getSupabaseAdmin();
+  if (req.query?.action === 'ily-hook') return await handleIlyHook(req, res, db);
   const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const { data: who } = token ? await db.auth.getUser(token) : { data: null };
   if (who?.user?.user_metadata?.role !== 'owner') return res.status(401).json({ error: 'Log in to the Hub as the owner first.' });

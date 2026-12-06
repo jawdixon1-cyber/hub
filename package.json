@@ -32,6 +32,7 @@
     "@turf/intersect": "^7.3.4",
     "@vercel/functions": "^2.2.13",
     "fflate": "^0.8.2",
+    "heic-to": "^1.6.7",
     "imapflow": "^2.12.1",
     "leaflet": "^1.9.4",
     "leaflet-draw": "^1.0.4",

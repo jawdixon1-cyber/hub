@@ -14,7 +14,7 @@ export const NIGHT_PROMPT = `Edit this photo into a photorealistic dusk/nighttim
 
 Keep the house, rooflines, landscaping, vehicles, camera angle and composition exactly the same. Do not add, remove or change any architectural elements, landscaping or objects. Do NOT add any Christmas lights or decorations of any kind. Remove any on-screen overlays or text boxes (like a map or Street View label) by filling in the scene naturally.
 
-Deep blue evening sky, natural low-light exposure, accurate shadows. Existing porch or wall lights and a few windows may be softly lit. It must look like a real photo taken at dusk.`;
+Deep blue evening sky, natural low-light exposure, accurate shadows. Do NOT turn on or add any lights: no porch, garage, wall, lamp post or landscape lights, and no glowing windows. Every fixture stays off, exactly as in the original photo. It must look like a real photo taken at dusk.`;
 
 export function buildPrompt(design, custom) {
   const lights = custom?.trim() ? `C9 LED bulbs in this color pattern: ${custom.trim()}` : (DESIGNS[design] || DESIGNS.warm);
@@ -24,7 +24,7 @@ The bright magenta lines painted on the photo are installation guides. Install $
 
 Keep the house, rooflines, landscaping, vehicles, camera angle and composition exactly the same. Do not add, remove or change any architectural elements, landscaping or objects. Remove any on-screen overlays or text boxes (like a map or Street View label) by filling in the scene naturally.
 
-Make it a realistic dusk/night scene: deep blue sky, natural exposure, accurate shadows, and the lights casting a soft glow on the house and the ground right around it. Existing porch or wall lights may be on.
+Make it a realistic dusk/night scene: deep blue sky, natural exposure, accurate shadows, and the lights casting a soft glow on the house and the ground right around it. Do not turn on any other lights: porch, garage, wall and landscape fixtures stay off and windows stay dark, so the only lights are the ones on the magenta lines.
 
 The result must look like a real photograph of a professional holiday lighting installation, suitable for a customer mockup.`;
 }
@@ -71,13 +71,21 @@ Make exactly ${todo.length} image${todo.length > 1 ? 's' : ''} in THIS reply, in
 
 // Night "before" photo: same shot after dark, NO lights — the left side of the before/after slider.
 export function buildNightPrompt() {
-  return `Edit the uploaded house photo to show the exact same scene at night, about 30 minutes after sunset — with NO Christmas lights and no decorations of any kind.
+  return `Edit the uploaded house photo to show the exact same scene at night, about 30 minutes after sunset. THE MOST IMPORTANT RULE: THERE ARE ZERO LIGHTS ON ANYWHERE. Nobody is home and the power is off.
 
-Use the original photo as the exact reference and keep the house, rooflines, landscaping, camera angle, framing, and composition completely unchanged, so it lines up perfectly with a lit-up version of the same photo.
+The ONLY light in the whole picture is the dim blue glow of the evening sky. Nothing on, in, or around the house glows:
+- Porch lights: OFF (dark fixtures, no glow on the porch)
+- Garage lights and the lights beside the garage door: OFF
+- Windows: all DARK, with no lamps or glow from inside
+- Front door, sidelights and transom glass: DARK
+- Lamp posts, path lights, landscape lights and spotlights: OFF
+- No Christmas lights. (Keep every decoration that's already there, like wreaths, garland, plants and pots, exactly as it is. Just no lights.)
 
-Make it dark and a little moody: deep blue night sky, the house mostly in shadow, just normal porch/garage lights on if the house has them. Realistic nighttime exposure — it should look like a real photo taken at night, not a filter.
+Keep the house, rooflines, landscaping, camera angle, framing and composition completely unchanged, so it lines up perfectly with a lit-up version of the same photo. It must look like a REAL photo, as if someone stood in the same spot about 20 minutes after sunset and took it with an iPhone in Night mode. Keep the true colors of the house (the real brick, siding, trim and roof colors), with only a light natural evening coolness and no heavy blue filter or tint. The sky is a soft dusk blue, and the house and yard are clearly visible with natural detail and soft, even light. It should be darker than daytime but bright enough to see every part of the house easily. Do not make it murky, crushed, nearly black, stylized or painterly.
 
-Do not add, remove, or alter anything. Remove any on-screen overlays or text boxes (like a Street View label). Use your image generator, not code.`;
+Before you finish, check every window, door, porch and fixture: if anything is glowing, turn it off. A warm yellow glow anywhere means the image is wrong.
+
+Do not add, remove, move or reshape ANYTHING else: the same wreath, door, windows, driveway shape, walkway, curb, grass edges, plants, bushes, trees, mulch beds and every object stay exactly where and how they are. Only the time of day changes. Remove any on-screen overlays or text boxes (like a Street View label). Use your image generator, not code.`;
 }
 
 // "Show photo" prompt: Jude's original ChatGPT prompt, with the color filled in.
@@ -110,18 +118,36 @@ Make ${count} separate images — one for each house photo, each exactly once �
 // lines photo as the bulb map, so rooflines planned on other sides still get lit when they
 // show up in this shot. Jude's original wording otherwise.
 //   show: side number of the show photo · guideSides: side numbers that have a lines photo
-export function buildShowImagePrompt(design, custom, show, guideSides = [], extras = []) {
+export function buildShowImagePrompt(design, custom, show, guideSides = [], extras = [], opt = {}) {
+  const base = opt.night ? 'night-show-photo' : `show-photo-side${show}`;
+  if (opt.traced) {
+    return `I'm attaching two photos of the same house from the same angle:
+- ${base}: ${opt.night ? 'the house at night with no lights' : 'the clean photo'} — this is the ONLY photo you edit
+- lines-show-photo: the same shot with bright green lines drawn where the lights go
+
+Edit ${base} into a photorealistic photo of a professional Christmas light installation. Install ${lightsFor(design, custom)} ONLY along the bright green lines in lines-show-photo — every green line gets one straight row of bulbs along the roofline or edge right under it, from one end of the line to the other, bulbs evenly spaced about 12 inches apart, every bulb facing straight out toward the street.
+
+STRICT: no green line = no lights. Every roofline, gutter, gable, window, door, bush and tree without a green line stays completely dark. Do not extend a run past the end of its green line. Lighting the whole house is wrong. Before you finish, check every lit spot has a green line in lines-show-photo, and remove any that don't.
+
+Keep the house, rooflines, landscaping, camera angle, ${opt.night ? 'night lighting, ' : ''}and composition exactly the same. Do not turn on any porch, garage, wall or landscape lights. Soft warm glow from the bulbs onto the house right around them. No green lines in the result — just the real lights.
+
+Make exactly ONE image. Use your image generator, not code.`;
+  }
   const others = guideSides.filter((n) => n !== show);
   const guideNote = guideSides.length ? `
 
 I'm attaching:
-- show-photo-side${show}: the clean photo — this is the ONLY photo you edit
+- ${base}: ${opt.night ? 'the show photo already at night with no lights' : 'the clean photo'} — this is the ONLY photo you edit
 - ${guideSides.map((n) => `lines-side${n}`).join(', ')}: our bulb map for ${guideSides.length > 1 ? 'every side of the house' : 'the house'}${others.length ? (guideSides.includes(show) ? ` (side ${show} plus the other sides, shot from other angles)` : ' (shot from other angles than the show photo)') : ''}
 
-In each lines photo, every run is drawn in its own color, with a short bar where it starts and ends, a dot for every single bulb (12 inches apart), and a label with its bulb count (e.g. "25 bulbs"). Use ALL the lines photos together to know exactly which rooflines get lights. If a run from any lines photo is visible in the show photo — even from a different angle, partly hidden, or at the edge — light it in the show photo with the same number of bulbs. Any roofline that has no run on any lines photo stays dark.` : '';
-  return `Edit the uploaded house photo (show-photo-side${show}) to create a photorealistic nighttime exterior image showing a professional Christmas light installation.${guideNote}
+In each lines photo, every run is drawn in its own color, with a short bar where it starts and ends, a dot for every single bulb (12 inches apart), and a label with its bulb count (e.g. "25 bulbs"). Use ALL the lines photos together to know exactly which rooflines get lights. If a run from any lines photo is visible in the show photo — even from a different angle, partly hidden, or at the edge — light it in the show photo with the same number of bulbs. Any roofline that has no run on any lines photo stays dark. Many rooflines in the show photo will stay dark — that's correct. If you're not sure a roofline has a run, leave it dark.${opt.runList?.length ? `
 
-Use the show photo as the exact reference and keep the house, rooflines, landscaping, camera angle, and composition unchanged.
+EXACT BULB COUNTS — these are the only lights on the whole house:
+${opt.runList.map((x) => `- ${x}`).join('\n')}
+TOTAL: ${opt.bulbs} bulbs for the entire house. The show photo must NEVER have more than ${opt.bulbs} bulbs — it will have fewer, because only the runs visible from its angle show. Count your bulbs before you finish. If you lit any roofline that isn't one of these runs, remove those lights. Lighting the whole house is wrong.` : ''}` : '';
+  return `Edit the uploaded house photo (${base}) to create a photorealistic nighttime exterior image showing a professional Christmas light installation.${guideNote}
+
+Use ${base} as the exact reference and keep the house, rooflines, landscaping, camera angle, ${opt.night ? 'night lighting, ' : ''}and composition unchanged. Do not turn on any porch, garage, wall or landscape lights.
 
 Install ${lightsFor(design, custom)} ${guideSides.length ? 'exactly where the lines photos show bulbs' : 'along all visible gutter lines, eaves, and gable edges'}, spacing the bulbs evenly about 12 inches apart, every bulb facing the same way — straight out from the house toward the street, all uniform, none tilted, sideways or crooked — so the glow shines back onto the house. Keep all ridge caps completely bare with no lights.${design === 'warm' && !custom?.trim() ? ' Use a clean, bright warm-white color temperature — not too yellow, matching real-world C9 warm white lights.' : ' Keep the color pattern perfectly regular — never break the order.'}
 
@@ -191,3 +217,34 @@ THE BUSH MUST LOOK EXACTLY LIKE THE PHOTO: same outline, lumps, gaps, lean, heig
 
 Deep blue evening sky, natural exposure, soft glow on the ground and wall right around the bush. It must look like a real photo good enough to show a client.`;
 }
+
+// Outline prompt (Jude's door prompt, 12-05): real commercial mini strands, not dots or an LED strip.
+const outlinePrompt = (where, surface, onMain) => `Edit this exact photo. Add professional warm white LED mini Christmas lights outlining ${where}.
+
+Make the mini lights look like an actual commercial-grade Christmas light strand, with thin, discreet wiring and individual bulbs naturally pointing in alternating directions, both inward and outward. Keep the overall strand straight and neatly installed, but give the individual bulbs realistic positioning, natural light diffusion, and a soft warm white glow.
+
+Do not make the lights look like perfectly aligned dots, an LED strip, or a continuous glowing line. Use realistic 5mm wide-angle LED mini lights with approximately 4-inch spacing.
+
+${onMain ? `Keep the same dusk lighting, and keep every light already in the photo (like the roofline lights) exactly as it is, with` : 'Make it look like a real photograph taken at dusk, with'} natural light reflecting softly onto ${surface}.
+
+Preserve the house, landscaping, existing decorations, camera angle, framing, and architectural details. Do not add any other lights, people, text, or decorations. Photorealistic, not a digital rendering.`;
+
+export function buildAddonPrompt(x, onMain = false) {
+  const t = `${x.label || ''} ${x.sub || ''}`;
+  if (/garage/i.test(t)) return outlinePrompt('the top and both sides of the garage door opening, following the trim around the opening (not on the garage door panels themselves), with each line kept straight and the corners crisp', 'the surrounding brick or siding, the garage door trim, and the driveway just in front of the door', onMain);
+  if (/door/i.test(t)) return outlinePrompt('ONLY the front door itself — the top and both sides of the narrow trim right around the door, hugging the door (not the porch opening, not the porch columns, not the porch ceiling, not any window next to the door)', 'the surrounding brick, the door trim, the porch and its columns', onMain);
+  const what = /walkway|path|stake/i.test(t) ? 'warm white C9 stake lights lining both edges of the walkway, evenly spaced about 12 inches apart, low to the ground'
+    : /tree|trunk/i.test(t) ? 'warm white mini lights tightly spiral-wrapped up the tree trunk(s), evenly spaced wraps from the ground to where the branches start'
+    : /bush|shrub|hedge|holly/i.test(t) ? 'warm white mini lights wrapped evenly over the bushes like a net, covering the whole front face'
+    : /wreath/i.test(t) ? 'a 24 inch lit evergreen wreath with a red bow hung centered on the front door'
+    : /icicle/i.test(t) ? 'warm white icicle lights hanging evenly along the gutter line'
+    : /garland/i.test(t) ? 'lit evergreen garland with warm white lights draped along the railing/doorway'
+    : /window/i.test(t) ? 'warm white mini lights outlining each window frame in clean straight lines'
+    : /door/i.test(t) ? 'warm white mini lights outlining the front door frame in clean straight lines'
+    : /garage/i.test(t) ? 'warm white mini lights outlining the garage door opening in clean straight lines'
+    : `warm white Christmas lights: ${t.trim() || 'as described'}`;
+  return `Edit this exact photo. Add professional Christmas lights: ${what}. Only add the lights. Keep the house, yard, camera angle, framing and everything else exactly the same. ${onMain ? 'Keep the same dusk lighting, and keep every light already in the photo exactly as it is.' : 'Make it look like a real photo taken at dusk with the lights on and glowing.'} Do not turn on any porch, garage or window lights. No people, no text, no extra decorations.`;
+}
+
+// Main showcase photo straight from their plain photo: dusk + C9 roofline (when no roofline mockup exists yet).
+export const ROOF_DUSK_PROMPT = 'Edit this exact photo. Change it to dusk, just after sunset, with a deep blue sky. Add professional warm white C9 Christmas lights along the entire roofline: every gutter line and every gable edge, each bulb evenly spaced about 12 inches apart in clean straight lines, glowing warmly. Soft warm light reflects on the roof edges and siding below the lights. Do not turn on any porch, garage, wall or landscape lights, and keep the windows dark. Preserve the house, landscaping, driveway, camera angle, framing, and architectural details exactly. Do not add any other lights, people, text, or decorations. Photorealistic, not a digital rendering.';

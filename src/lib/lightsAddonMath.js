@@ -17,6 +17,7 @@ export const addonTotals = (list) => {
 // one without strands (wreath, garland…) keeps the price typed in.
 export const PER_STRAND = 40;
 export const addonPrice = (a, perStrand = PER_STRAND) => {
+  if (a?.charge !== undefined && a?.charge !== '' && a?.charge !== null) return Number(a.charge) || 0; // what Jude typed to charge
   const n = Number(a?.strands) || 0; const per = Number(perStrand) > 0 ? Number(perStrand) : PER_STRAND;
   return n > 0 ? n * per : Number(a?.price) || 0;
 };

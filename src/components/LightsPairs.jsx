@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getExtrasMeta, getImages, saveExtrasMeta, saveImage } from '../lib/lightsStore';
+import { unHeic } from '../lib/heic';
 
 // Quoter → Mockup: before/after pairs for the Present page ("Drag to see the difference").
 // One per side you want to show — e.g. Front of the house, Side + garage. Each photo is its own
@@ -8,7 +9,8 @@ import { getExtrasMeta, getImages, saveExtrasMeta, saveImage } from '../lib/ligh
 
 const newId = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 
-async function toJpeg(file, max = 1400) {
+async function toJpeg(f, max = 1400) {
+  const file = await unHeic(f);
   const src = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
   const img = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = src; });
   const k = Math.min(1, max / Math.max(img.width, img.height));

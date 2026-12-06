@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera, Plus, Trash2, X, PenLine } from 'lucide-react';
 import LightsMarkup, { PlanOverlay, OutletMarks } from './LightsMarkup';
 import { LEVEL_COLOR } from '../lib/lightsLevels';
+import { unHeic, isHeic } from '../lib/heic';
 
 
 // Shrink a phone photo to ~1600px JPEG so a whole house fits in one request.
-function shrink(file, max = 1600) {
+async function shrink(file, ...rest) { return shrinkRaw(await unHeic(file), ...rest); }
+function shrinkRaw(file, max = 1600) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
@@ -23,7 +25,7 @@ function shrink(file, max = 1600) {
   });
 }
 
-const firstImage = (e) => [...(e.dataTransfer?.files || [])].find((f) => f.type.startsWith('image/'));
+const firstImage = (e) => [...(e.dataTransfer?.files || [])].find((f) => f.type.startsWith('image/') || isHeic(f));
 
 function PhotoSlot({ label, value, onPick, onClear, drawn }) {
   const [over, setOver] = useState(false);
@@ -78,7 +80,7 @@ export default function LightsMeasurePhotos({ onApply, angles, setAngles, onLine
   const dropMany = async (e) => {
     e.preventDefault();
     setBoxOver(false);
-    const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith('image/'));
+    const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith('image/') || isHeic(f));
     if (!files.length) return;
     try {
       const shots = await Promise.all(files.map((f) => shrink(f)));
@@ -88,7 +90,7 @@ export default function LightsMeasurePhotos({ onApply, angles, setAngles, onLine
     }
   };
   const addMany = async (fileList) => {
-    const files = [...(fileList || [])].filter((f) => f.type.startsWith('image/'));
+    const files = [...(fileList || [])].filter((f) => f.type.startsWith('image/') || isHeic(f));
     if (!files.length) return;
     try {
       const shots = await Promise.all(files.map((f) => shrink(f)));
