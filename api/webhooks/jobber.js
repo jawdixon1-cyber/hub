@@ -239,10 +239,16 @@ export default async function handler(req, res) {
       const { sendPush } = await import('../../lib/push.js');
       const { isAgentOn, logAgent } = await import('../../lib/agents.js');
       if (!(await isAgentOn('new-lead'))) return;
-      const d = await jobberQuery(`query($id: EncodedId!) { request(id: $id) { title client { name } property { address { street } } } }`, { id: itemId }).catch(() => null);
+      const d = await jobberQuery(`query($id: EncodedId!) { request(id: $id) { title client { name } property { address { street city province postalCode } } } }`, { id: itemId }).catch(() => null);
       const r = d?.request;
+      if (/Facebook ad/.test(r?.title || '')) return; // Facebook leads already pinged (lib/metaLeads.js), don't ping twice
       logAgent('new-lead', true, `New lead: ${r?.client?.name || 'someone'}${r?.title ? ` · ${r.title}` : ''}`);
-      await sendPush({ title: `🆕 New lead: ${r?.client?.name || 'someone'}`, body: [r?.title, r?.property?.address?.street].filter(Boolean).join(' · ') || 'New request in Jobber', url: '/work-leads', tag: `req-${itemId}` });
+      // Ping = "New lead" + their home value (hot/ok/cold) + what they want + street.
+      const { homeValue, leadHeat, interestFrom } = await import('../../lib/homeValue.js');
+      const a = r?.property?.address;
+      const hv = a?.street ? await homeValue([a.street, a.city, a.province, a.postalCode].filter(Boolean).join(', ')) : null;
+      const h = leadHeat(hv?.value, hv?.nearby);
+      await sendPush({ title: `🆕 ${r?.client?.name || 'New lead'} · ${h.icon} ${h.word}`, body: [interestFrom(r?.title), a?.street].filter(Boolean).join(' · ') || 'New request in Jobber', url: '/work-leads', tag: `req-${itemId}` });
     })().catch((err) => logHit({ topic, itemId, pushError: err.message }));
     waitUntil(Promise.all([work, hub, ping]));
     return res.status(200).json({ ok: true, topic, queued: true });

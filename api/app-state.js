@@ -911,9 +911,13 @@ async function handleEstimatePage(req, res) {
   // Bushes-only quote (Hub → Bushes quote → Present): same page, their per-bush picker as the quote section.
   const bq = !row && !lqInfo && okTok
     ? (await db.from('app_state').select('key, value').like('key', 'bq-meta:%').eq('value->>token', token).maybeSingle()).data : null;
+  // Good / Better / Best options from the lights text bot (lib/lightsOptions.js): same page, their 3 pictures to pick from.
+  const lo = !row && !lqInfo && !bq && okTok
+    ? (await db.from('app_state').select('key, value').like('key', 'lo:%').eq('value->>token', token).maybeSingle()).data : null;
+  const loLead = lo ? (await db.from('app_state').select('value').eq('key', `lights-live:${lo.key.slice(3)}`).maybeSingle()).data?.value?.lead || {} : null;
   if (bq?.value?.off) return res.status(404).send('<!doctype html><meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:40px;text-align:center">This link is no longer active.</p>');
-  if ((!row || row.value?.off) && !lqInfo && !bq) return res.status(404).send('<!doctype html><meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:40px;text-align:center">This link is no longer active.</p>');
-  const e = row ? row.value : bq ? { client: bq.value.client || '', address: '', has: {}, lines: [] } : { client: lqInfo.q.client || lqInfo.q.clientInfo?.name || '', address: lqInfo.q.clientInfo?.address || '', has: {}, lines: [] };
+  if ((!row || row.value?.off) && !lqInfo && !bq && !(lo && lo.value.status === 'ready')) return res.status(404).send('<!doctype html><meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:40px;text-align:center">This link is no longer active.</p>');
+  const e = row ? row.value : lo ? { client: loLead.first || '', address: loLead.houseAddr || '', has: {}, lines: [] } : bq ? { client: bq.value.client || '', address: '', has: {}, lines: [] } : { client: lqInfo.q.client || lqInfo.q.clientInfo?.name || '', address: lqInfo.q.clientInfo?.address || '', has: {}, lines: [] };
   if (!lightsPageCache.html || Date.now() - lightsPageCache.at > 10 * 60e3) {
     const r = await fetch(`${SITE}/lights/`).catch(() => null);
     const page = r?.ok ? await r.text() : '';
@@ -936,7 +940,8 @@ async function handleEstimatePage(req, res) {
     for (const s of sp) for (let bi = 0; bi < (v.bushes || []).length; bi++) if (has.has(`${bi}:${s}`)) return `/api/app-state?key=bush-present&amp;token=${encodeURIComponent(token)}&amp;img=${bi}:${s}&amp;v=${encodeURIComponent(v.stamp || '')}`;
     return '';
   })();
-  const heroImg = bq ? bqHero : lqInfo ? lqImg(lqInfo.previews ? 'prev:0' : 'side:0') : img('after') || img('warm') || img('multi') || img('photo'); // mockup across the top when there is one
+  const loImg = (k) => `/api/quo?action=lightsbot-options&amp;token=${tok}&amp;img=${k}&amp;v=${encodeURIComponent(lo?.value?.imgStamp || '')}`;
+  const heroImg = lo ? loImg('mock') : bq ? bqHero : lqInfo ? lqImg(lqInfo.previews ? 'prev:0' : 'side:0') : img('after') || img('warm') || img('multi') || img('photo'); // mockup across the top when there is one
   const first = escHtml(String(e.client || '').trim().split(/\s+/)[0]);
   const street = escHtml(String(e.address || '').split(',')[0].trim());
   const money = (n) => `$${(Number(n) || 0).toLocaleString('en-US', Number.isInteger(Math.round((Number(n) || 0) * 100) / 100) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; // cents only when there are some
@@ -1266,6 +1271,50 @@ async function handleEstimatePage(req, res) {
       .replace('</style>', () => `${LQ_STEP_CSS}${bc.css}  </style>`)
       .replace('</script>', () => `</script>\n  <script>${bc.js}</script>`);
   }
+  if (lo) { // their rough estimate: one mockup of what they asked for + footage + range
+    if (!lo.value.viewedAt && !/bot|crawl|preview|facebookexternalhit|curl/i.test(String(req.headers['user-agent'] || ''))) {
+      await db.from('app_state').update({ value: { ...lo.value, viewedAt: new Date().toISOString() } }).eq('key', lo.key);
+      try { const { sendPush } = await import('../lib/push.js'); await sendPush({ title: `👀 ${loLead.first || 'They'} opened their options`, body: loLead.houseAddr || '', url: '/lights-bot', tag: `lo-view-${token}` }); } catch { /* best effort */ }
+    }
+    // Two steps on the same link: 1) the mockup, "is this what you want?" (no price)  2) after Jude sends it, the price.
+    const est = lo.value.est || {}; const priced = !!lo.value.priceSentAt;
+    const tapped = priced ? lo.value.pick?.k || '' : lo.value.design?.k || '';
+    const m$ = (n) => `$${(Number(n) || 0).toLocaleString('en-US')}`;
+    const offer = (() => { const f = String(loLead.form || '').toLowerCase(); return f.includes('$150') ? '$150 off your install' : f.includes('door') ? 'Free front door lights' : f.includes('wreath') ? 'Free 24" wreath' : ''; })();
+    const inc = priced ? [...(est.items || []), ...(offer ? [`🎁 ${offer}`] : []), 'Install, timer, and take-down in January', 'We maintain them all season'] : (est.items || []);
+    const msg = priced
+      ? { yes: 'Got it! Jude will text you to set up a time.', none: 'No problem! Jude will text you to talk it over.' }
+      : { yes: 'Awesome! Jude is putting your price together.', change: 'No problem! Jude will text you to see what to change.' };
+    const card = `<div class="hje-range"><div class="hje-card hje-main">
+            ${street ? `<p class="hje-addr">📍 ${street}</p>` : ''}
+            <div class="hje-pic"><figure><img src="${loImg('mock')}" alt="Your house lit up"></figure></div>
+            ${priced ? `<p class="hje-eyebrow" style="margin-top:18px!important">Your rough estimate</p>
+            <p class="hje-price">${m$(est.low)} – ${m$(est.high)}</p>` : ''}
+            <p class="hje-eyebrow" style="margin-top:14px!important">${priced ? 'What&#8217;s included' : 'What we&#8217;d light'}</p>
+            <ul class="hje-inc">${inc.map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>
+            ${priced ? '<p class="hje-rough">From a photo, so it could be off a little. Jude confirms your exact price in person.</p>' : '<p class="hje-rough">Does this look like what you want? Once it does, we&#8217;ll send your price.</p>'}
+            <div class="hje-done" id="hje-done"${tapped ? '' : ' hidden'}>${escHtml(msg[tapped] || '')}</div>
+            ${priced
+    ? `<button type="button" class="hje-yesbtn" data-f="pick" data-k="yes">Sounds good, let&#8217;s set a time 👍</button>
+            <button type="button" class="hje-onone" data-f="pick" data-k="none">That&#8217;s more than I wanted to spend</button>`
+    : `<button type="button" class="hje-yesbtn" data-f="design" data-k="yes">Yes, that&#8217;s it 👍</button>
+            <button type="button" class="hje-onone" data-f="design" data-k="change">I want to change something</button>`}
+          </div></div>
+          <p class="hje-small" style="margin-top:10px">Hey Jude&#8217;s Christmas Lights · (803) 843-0699</p>`;
+    const css = `#quote .hje-inc{margin:6px 0 0;padding-left:20px;line-height:1.6}#quote .hje-inc li{margin:2px 0}
+    #quote .hje-yesbtn{display:block;width:100%;margin:16px 0 0;padding:14px;border:0;border-radius:12px;background:#00DF00;color:#000;font:800 17px Poppins,system-ui,sans-serif;cursor:pointer}
+    #quote .hje-onone{display:block;margin:12px auto 0;background:none;border:0;color:inherit;opacity:.7;text-decoration:underline;font:inherit;cursor:pointer}
+    #quote .hje-done{background:#0b3d0b;color:#fff;border-radius:12px;padding:12px;margin:14px 0 0;text-align:center;font-weight:600}`;
+    const js = `(function(){var M=${JSON.stringify(msg)};document.querySelectorAll('#quote [data-k]').forEach(function(b){b.addEventListener('click',function(){var k=b.getAttribute('data-k'),f=b.getAttribute('data-f'),body={};body[f]=k;
+      fetch('/api/quo?action=lightsbot-options&token=${tok}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(){
+      var d=document.getElementById('hje-done');d.hidden=false;d.textContent=M[k]||'';d.scrollIntoView({behavior:'smooth',block:'center'});});});});})();`;
+    section = section
+      .replace(/<div class="hje-range">[\s\S]*?<p class="hje-small" style="margin-top:10px">[^<]*<\/p>/, () => card)
+      .replace(/here&#8217;s your mockup and rough estimate\./g, 'here&#8217;s your house lit up.')
+      .replace('Here&#8217;s your mockup and rough estimate.', 'Here&#8217;s your house lit up.')
+      .replace('</style>', () => `${css}  </style>`)
+      .replace('</script>', () => `</script>\n  <script>${js}</script>`);
+  }
   // "See it before you commit": after the real client's plan + mockup, show how that same house actually turned out.
   {
     const host = req.headers['x-forwarded-host'] || req.headers.host || 'hub.heyjudeslawncare.com';
@@ -1348,6 +1397,9 @@ async function handleEstimatePage(req, res) {
     // 5. FAQ: they already have a price, so "it depends" becomes "why a range"
     .replace(/<details><summary>How much does it cost\?<\/summary><p>[\s\S]*?<\/p><\/details>/, '<details open><summary>Why a range and not one price?</summary><p>We measured your roofline from a photo, so for now it&#8217;s a range. At your free design consultation we measure your roof, show you samples and a detailed mockup, and give you one exact price for everything: lights, install, maintenance, takedown and storage. Multi-year plans save 5&#8211;10%.</p></details>');
   html = reorderEstimateSections(html);
+  // Options page: no "We light more than rooflines" chips, no multi-year plans (Jude 12-06).
+  if (lo) html = html.replace(/<section style="padding:10px 0 0">\s*<div class="wrap">\s*<div class="more rv">[\s\S]*?<\/section>/, '')
+    .replace(/<!-- 8\. LOCK YOUR PRICE -->\s*<section>[\s\S]*?<\/section>/, '');
   // "What's included": one comparison table (✓/✗) instead of 3 cards; the insurance warning sits right under it.
   html = html.replace(/<div class="tri">[\s\S]*?<p class="asknote[^"]*">[\s\S]*?<\/p>/, () => '<div class="hje-cmp rv"><table><thead><tr><th></th><th>Just hung</th><th>Full service</th><th class="hje-us"><img src="https://heyjudeslawncare.com/wp-content/uploads/2026/11/hey-judes-holiday-logo.png" alt="Hey Jude&#8217;s"><small>Full service, plus</small></th></tr></thead><tbody><tr><th>Design</th><td><span class="hje-n">✗</span></td><td><span class="hje-y">✓</span></td><td class="hje-us"><span class="hje-y">✓</span></td></tr><tr><th>Install</th><td><span class="hje-y">✓</span></td><td><span class="hje-y">✓</span></td><td class="hje-us"><span class="hje-y">✓</span></td></tr><tr><th>Maintain</th><td><span class="hje-n">✗</span></td><td><span class="hje-y">✓</span></td><td class="hje-us"><span class="hje-y">✓</span></td></tr><tr><th>Take down</th><td><span class="hje-n">✗</span></td><td><span class="hje-y">✓</span></td><td class="hje-us"><span class="hje-y">✓</span></td></tr><tr><th>Store</th><td><span class="hje-n">✗</span></td><td><span class="hje-y">✓</span></td><td class="hje-us"><span class="hje-y">✓</span></td></tr><tr><th>Timer set for you</th><td><span class="hje-n">✗</span></td><td><span class="hje-n">✗</span></td><td class="hje-us"><span class="hje-y">✓</span></td></tr><tr><th>Full plan first</th><td><span class="hje-n">✗</span></td><td><span class="hje-n">✗</span></td><td class="hje-us"><span class="hje-y">✓</span></td></tr><tr><th>Color-matched wire</th><td><span class="hje-n">✗</span></td><td><span class="hje-n">✗</span></td><td class="hje-us"><span class="hje-y">✓</span></td></tr><tr><th>$1M insured</th><td><span class="hje-q">?</span></td><td><span class="hje-q">?</span></td><td class="hje-us"><span class="hje-y">✓</span></td></tr><tr><th>Jan. takedown guaranteed</th><td><span class="hje-n">✗</span></td><td><span class="hje-n">✗</span></td><td class="hje-us"><span class="hje-y">✓</span></td></tr><tr><th>Perfect 5.0★ rating on Google</th><td><span class="hje-n">✗</span></td><td><span class="hje-n">✗</span></td><td class="hje-us"><span class="hje-y">✓</span></td></tr></tbody></table><p class="hje-warn">⚠️ <b>Before you hire anyone, ask: “Are you insured?”</b> If an uninsured installer gets hurt on your roof, <b>they can hold <u>you</u> liable</b> for their injuries 💸</p></div>')
     .replace(/<p>Most companies hang lights\. Some do full service\. We do full service, plus\.<\/p>/, () => '<p>Not every Christmas light company does the same job.<br>Here&#8217;s the difference.</p>')
@@ -1600,23 +1652,94 @@ function hjPlaces(){
 <script async src="https://maps.googleapis.com/maps/api/js?key=AIzaSyB9NZOyude8C_I92b1OHqa-V09E84Vsuso&libraries=places&callback=hjPlaces"></script>
 </body></html>`;
 
+// Simple lights form (default, 12-06): just their info + how big they're thinking, like the Facebook form. ?full=1 = old multi-step form.
+const LIGHTS_SIMPLE_HTML = LIGHTS_FORM_HTML.slice(0, LIGHTS_FORM_HTML.indexOf('</style>') + 8) + `</head><body><div class="w">
+<h1 class="top">Explore my Christmas light options 🎄</h1><p class="sub top">Takes 30 seconds. Jude texts you back.</p>
+<form id="form" class="card" onsubmit="return false">
+<div class="grp">
+<div class="frow"><div class="fl"><input type="text" id="n" autocomplete="given-name" placeholder=" "><label for="n">First name</label></div><div class="fl"><input type="text" id="ln" autocomplete="family-name" placeholder=" "><label for="ln">Last name</label></div></div>
+<div class="fl"><input type="tel" id="p" autocomplete="tel" placeholder=" "><label for="p">Mobile number</label></div>
+<div class="fl"><input type="email" id="em" autocomplete="email" placeholder=" "><label for="em">Email</label></div>
+<div class="fl"><input type="text" id="s" autocomplete="street-address" placeholder=" "><label for="s"><span class="ph">Start typing your address</span><span class="lb">Address</span></label></div>
+</div>
+<div style="display:none"><input type="text" id="c"><select id="st"><option>SC</option><option>NC</option></select><input type="text" id="z"></div>
+<style>
+.grp{border:1px solid rgba(255,255,255,.28);border-radius:14px;overflow:hidden;margin-bottom:18px;background:#07090f}
+.grp .frow{display:flex}.grp .frow .fl{flex:1}.grp .frow .fl+.fl{border-left:1px solid rgba(255,255,255,.22)}
+.grp .fl{position:relative;border-bottom:1px solid rgba(255,255,255,.22)}.grp>.fl:last-child{border-bottom:0}
+.grp .fl input{width:100%;margin:0;border:0;border-radius:0;background:transparent;color:#f6f3ee;padding:24px 14px 8px;font:16px Poppins,system-ui,sans-serif;outline:none}
+.grp .fl label{position:absolute;left:14px;top:16px;color:#8b93a3;font-size:16px;pointer-events:none;transition:all .15s ease}
+.grp .fl input:focus+label,.grp .fl input:not(:placeholder-shown)+label{top:6px;font-size:11px;font-weight:700;color:#00DF00}
+.grp .fl:focus-within{background:rgba(0,223,0,.05)}
+.pac-container{z-index:9999}
+.grp .fl .lb{display:none}.grp .fl input:focus+label .ph,.grp .fl input:not(:placeholder-shown)+label .ph{display:none}.grp .fl input:focus+label .lb,.grp .fl input:not(:placeholder-shown)+label .lb{display:inline}
+</style>
+<p class="q" style="margin-bottom:10px">What would you like lit up?</p>
+<div class="grp opts" id="wants">
+<label><input type="radio" name="w" value="Just the roofline"><span class="dot"></span>Just the roofline</label>
+<label><input type="radio" name="w" value="Roofline + a few extras"><span class="dot"></span>Roofline + a few extras</label>
+<label><input type="radio" name="w" value="Go all out"><span class="dot"></span>Go all out 🎄</label>
+</div>
+<style>
+.opts label{display:flex;align-items:center;gap:12px;padding:16px 14px;font-size:16px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.22);user-select:none}
+.opts label:last-child{border-bottom:0}
+.opts input{display:none}
+.opts .dot{flex:none;width:20px;height:20px;border-radius:50%;border:2px solid rgba(255,255,255,.35)}
+.opts label:has(input:checked){background:rgba(0,223,0,.08);font-weight:700}
+.opts label:has(input:checked) .dot{border-color:#00DF00;background:#00DF00;box-shadow:inset 0 0 0 3px #07090f}
+</style>
+<input type="text" id="hp" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+<p id="err" class="err" style="color:#ff6b6b;font-weight:700;min-height:1em"></p>
+<button type="button" id="go">Explore my options →</button>
+</form>
+<div id="ok" class="card" hidden style="text-align:center"><p class="q" style="font-size:22px">Got it! 🎄</p><p class="qs" style="font-size:15px">Jude will text you from (803) 843-0699.</p></div>
+</div>
+<style>html.emb .top{display:none}</style>
+<script>
+var $=function(i){return document.getElementById(i)};
+(function(){
+  if(!/[?&]embed=1/.test(location.search)) return;
+  document.documentElement.classList.add('emb');
+  var last=0; function tell(){ var w=document.querySelector('.w'); var h=w?Math.ceil(w.getBoundingClientRect().height)+8:document.body.scrollHeight; if(h!==last){ last=h; try{ parent.postMessage({hjForm:'height',h:h},'*'); }catch(e){} } }
+  setInterval(tell,300); window.addEventListener('load',tell); tell();
+})();
+$('go').addEventListener('click',function(){
+  var b=this, d={ simple:true, first:$('n').value.trim(), last:$('ln').value.trim(), email:$('em').value.trim(), phone:$('p').value.trim(), street:$('s').value.trim(), city:$('c').value.trim(), state:$('st').value, zip:$('z').value.trim(), wants:(document.querySelector('#wants input:checked')||{}).value||'', hp:$('hp').value };
+  var digits=d.phone.replace(/\\D/g,'');
+  var miss=[!d.first&&'first name',!d.last&&'last name',digits.length<10&&'mobile phone',!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(d.email)&&'email'].filter(Boolean);
+  if(miss.length){ $('err').textContent='Please add your '+miss.join(', ')+'.'; return; }
+  if(d.street.length<6){ $('err').textContent='Please add your address.'; return; }
+  if(!d.wants){ $('err').textContent='Pick what you would like lit up.'; return; }
+  $('err').textContent=''; b.disabled=true; b.textContent='Sending…';
+  fetch('/api/app-state?key=lights-form',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)})
+    .then(function(r){return r.json().then(function(j){ if(!r.ok) throw new Error(j.error||'Something went wrong'); return j; })})
+    .then(function(){ $('form').hidden=true; $('ok').hidden=false;
+      try{ if(window.fbq) window.fbq('track','Lead',{content_name:'Christmas lights website form'}); }catch(e){}
+      try{ parent.postMessage({hjForm:'lead'},'*'); }catch(e){}
+      if(document.documentElement.classList.contains('emb')){ try{ parent.postMessage({hjForm:'top'},'*'); }catch(e){} } else window.scrollTo(0,0); })
+    .catch(function(e){ $('err').textContent=e.message+' You can also text Jude at (803) 843-0699.'; b.disabled=false; b.textContent='Explore my options →'; });
+});
+</script>
+` + LIGHTS_FORM_HTML.slice(LIGHTS_FORM_HTML.indexOf('<script>\nfunction hjPlaces'));
+
 async function handleLightsForm(req, res) {
   if (req.method === 'GET') {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=300');
     // Meta Pixel (Facebook ads): set META_PIXEL_ID on the server to turn it on. PageView on open, Lead on submit.
     const pixel = String(process.env.META_PIXEL_ID || '1884094636032408').trim(); // "Hey Jude's Website" dataset
+    const base = req.query.full ? LIGHTS_FORM_HTML : LIGHTS_SIMPLE_HTML;
     const html = /^\d{6,20}$/.test(pixel)
-      ? LIGHTS_FORM_HTML.replace('</head>', `<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${pixel}');fbq('track','PageView');</script><noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=${pixel}&ev=PageView&noscript=1"/></noscript></head>`)
-      : LIGHTS_FORM_HTML;
+      ? base.replace('</head>', `<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${pixel}');fbq('track','PageView');</script><noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=${pixel}&ev=PageView&noscript=1"/></noscript></head>`)
+      : base;
     return res.status(200).send(html);
   }
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
   const b = req.body || {};
   if (b.hp) return res.json({ ok: true }); // bot filled the hidden field
   const clean = (v, n = 120) => String(v || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
-  const firstName = clean(b.first, 40); const lastName = clean(b.last, 40); const name = `${firstName} ${lastName}`.trim(); const email = clean(b.email, 120).toLowerCase(); const street = clean(b.street); const city = clean(b.city, 60);
-  const state = /^[A-Z]{2}$/.test(String(b.state || '')) ? b.state : 'SC'; const zip = clean(b.zip, 10);
+  const firstName = clean(b.first, 40); const lastName = clean(b.last, 40); const name = `${firstName} ${lastName}`.trim(); const email = clean(b.email, 120).toLowerCase(); let street = clean(b.street); let city = clean(b.city, 60);
+  const state = /^[A-Z]{2}$/.test(String(b.state || '')) ? b.state : 'SC'; let zip = clean(b.zip, 10);
   const digits = String(b.phone || '').replace(/\D/g, '').slice(-10);
   const sides = (Array.isArray(b.sides) ? b.sides : []).filter((x) => ['Front', 'Left side', 'Right side', 'Back'].includes(x));
   const color = b.color === 'Custom' && clean(b.customColor, 80) ? `Custom: ${clean(b.customColor, 80)}`
@@ -1628,10 +1751,14 @@ async function handleLightsForm(req, res) {
   // Extras they want beyond the roofline (priced at the design visit, not in the rough estimate)
   const more = [...(Array.isArray(b.more) ? b.more : []).filter((x) => ['Wreaths', 'Windows', 'Bushes', 'Trees', 'Doorways', 'Pathway'].includes(x)), ...(clean(b.moreOther, 120) ? [clean(b.moreOther, 120)] : [])];
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Please enter a valid email.' });
-  if (!firstName || !lastName || digits.length !== 10 || !street || !city || !zip || !sides.length || !heard) return res.status(400).json({ error: 'Please fill in every field (photos are optional).' });
+  const simple = !!b.simple;
+  // One address box: if they didn't pick from the dropdown, split "123 Main St, Rock Hill, SC 29730" ourselves.
+  if (simple && (!city || !zip)) { const m = String(b.street || '').split(',').map((x) => x.trim()); if (m.length >= 2) { street = m[0]; city = city || m[1]; const z = /\b(\d{5})\b/.exec(m.slice(2).join(' ')); zip = zip || (z ? z[1] : ''); } city = city || 'Rock Hill'; }
+  const wants = ['Just the roofline', 'Roofline + a few extras', 'Go all out'].includes(b.wants) ? b.wants : '';
+  if (!firstName || !lastName || digits.length !== 10 || !street || !city || (!simple && (!zip || !sides.length || !heard))) return res.status(400).json({ error: 'Please fill in every field (photos are optional).' });
 
   const pretty = `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
-  const title = `Christmas Lights · C9 roofline · ${sides.join(', ')} · ${color}${more.length ? ` · + ${more.join(', ')}` : ''}`.slice(0, 250);
+  const title = (simple ? `Christmas Lights · Website form${wants ? ` · ${wants}` : ''}` : `Christmas Lights · C9 roofline · ${sides.join(', ')} · ${color}${more.length ? ` · + ${more.join(', ')}` : ''}`).slice(0, 250);
   let clientId = ''; let propertyId = ''; let requestUrl = ''; let jobberError = '';
   try {
     const { jobberQuery } = await import('../lib/jobberClient.js');
@@ -1681,7 +1808,7 @@ async function handleLightsForm(req, res) {
   const address = `${street}, ${city}, ${state}${zip ? ` ${zip}` : ''}`;
   // first photo = the one the estimate reads; the rest are extra angles Jude can switch to in the builder
   for (const [i, src] of photos.entries()) await db.from('app_state').upsert({ key: `le-img:${id}:${i ? `x${i}` : 'photo'}`, value: { src }, ...org }, { onConflict: 'key' });
-  const meta = { id, client: name, phone: pretty, email, address, sides, color, heard, more, lines: [], notes: '', confidence: '', has: { photo: !!photo }, extraPhotos: Math.max(0, photos.length - 1),
+  const meta = { id, client: name, phone: pretty, email, address, sides, color, heard, more, ...(simple ? { simple: true, wants } : {}), lines: [], notes: '', confidence: '', has: { photo: !!photo }, extraPhotos: Math.max(0, photos.length - 1),
     form: true, jobberRequestUrl: requestUrl, jobberError, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), imgStamp: Date.now() };
   const { error } = await db.from('app_state').upsert({ key: `le-meta:${id}`, value: meta, ...org }, { onConflict: 'key' });
   if (error && !requestUrl) return res.status(500).json({ error: 'Could not send. Try again.' });

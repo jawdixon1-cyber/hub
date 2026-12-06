@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import LeadAreaMap from '../components/LeadAreaMap';
+import LightsLivePanel from '../components/LightsLivePanel';
+import LightsAutomations from '../components/LightsAutomations';
 
 // Lights text bot, test mode: you play the Facebook lead, the bot texts back. Nothing is ever sent.
 // Teach it with rules; switch it on per ad form (live texting comes after testing).
@@ -29,6 +31,7 @@ export default function LightsBot() {
   const [convos, setConvos] = useState([]);
   const [geo, setGeo] = useState(null);
   const [cid, setCid] = useState(() => newId());
+  const [tab, setTab] = useState('live');
   const end = useRef(null);
 
   const api = useCallback(async (action, body) => {
@@ -75,7 +78,16 @@ export default function LightsBot() {
   const allForms = [...new Set([...FORMS, ...(cfg.forms || [])])];
 
   return (
-    <div className="p-4 grid gap-6 lg:grid-cols-[260px_1fr_320px]">
+    <div className="p-4 space-y-4">
+    <div className="flex gap-1 border-b border-border-default">
+      {[['live', '📲 Live leads'], ['auto', '⚙️ Automations'], ['test', '🧪 Test chat']].map(([k, l]) => (
+        <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-2 text-sm font-semibold cursor-pointer border-b-2 -mb-px ${tab === k ? 'border-[#0a84ff] text-primary' : 'border-transparent text-muted'}`}>{l}</button>
+      ))}
+    </div>
+    {tab === 'live' && <LightsLivePanel api={api} />}
+    {tab === 'auto' && <LightsAutomations api={api} />}
+    {tab === 'test' && (
+    <div className="grid gap-6 lg:grid-cols-[260px_1fr_320px]">
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <p className="text-sm font-bold text-primary">Conversations</p>
@@ -235,7 +247,7 @@ export default function LightsBot() {
           <label className="flex items-center gap-2 text-sm text-secondary">Don't text homes under $
             <input type="number" step="10000" value={cfg.minValue ?? 100000} onChange={(e) => setCfg({ ...cfg, minValue: Number(e.target.value) })} onBlur={() => api('lightsbot-config', { on: cfg.on, minValue: cfg.minValue, nextOpen: cfg.nextOpen, maxMiles: cfg.maxMiles }).catch((er) => setErr(er.message))} className="w-28 rounded border border-border-default bg-transparent px-2 py-1 text-sm text-primary" />
           </label>
-          <p className="text-xs text-muted">Texts only go out 8 AM–8 PM. Not live yet: real texting turns on after testing.</p>
+          <p className="text-xs text-muted">Texts only go out 8 AM–7 PM. Not live yet: real texting turns on after testing.</p>
           {allForms.map((f) => (
             <label key={f} className="flex items-center justify-between gap-2 text-sm text-secondary cursor-pointer">
               <span className="truncate">{f}</span>
@@ -244,6 +256,8 @@ export default function LightsBot() {
           ))}
         </div>
       </div>
+    </div>
+    )}
     </div>
   );
 }

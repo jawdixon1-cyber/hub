@@ -447,6 +447,19 @@ async function handleDone(req, res) {
 
 export default async function handler(req, res) {
   const db = getSupabaseAdmin();
+  // Lights bot (live): Quo webhook + morning cron come in without a Hub login.
+  if (req.query?.action === 'lightsbot-hook') {
+    const { handleLiveHook, runLiveCron } = await import('../lib/lightsLive.js');
+    const { waitUntil } = await import('@vercel/functions');
+    waitUntil(runLiveCron().catch(() => null)); // also catch up queued starts / follow-ups
+    return await handleLiveHook(req, res, db, waitUntil);
+  }
+  if (req.query?.action === 'lightsbot-options') { const { handleOptionsPage } = await import('../lib/lightsOptions.js'); return handleOptionsPage(req, res); }
+  if (req.query?.action === 'lightsbot-cron') {
+    if (process.env.CRON_SECRET && req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) return res.status(401).json({ error: 'unauthorized' });
+    const { runLiveCron } = await import('../lib/lightsLive.js');
+    return res.json(await runLiveCron());
+  }
   const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const { data: who } = token ? await db.auth.getUser(token) : { data: null };
   if (who?.user?.user_metadata?.role !== 'owner') return res.status(401).json({ error: 'Log in to the Hub as the owner first.' });
@@ -466,6 +479,11 @@ export default async function handler(req, res) {
     if (action === 'hookcheck' && req.method === 'POST') {
       const { handleHookCheck } = await import('../lib/hookCheck.js');
       return await handleHookCheck(req, res);
+    }
+    if (action.startsWith('lightsbot-live')) {
+      const { handleLiveOwner, runLiveCron } = await import('../lib/lightsLive.js');
+      if (action === 'lightsbot-live') await runLiveCron().catch(() => null); // opening the page also catches up
+      return await handleLiveOwner(action, req, res, db);
     }
     if (action.startsWith('lightsbot')) {
       const { handleLightsBot } = await import('../lib/lightsBot.js');

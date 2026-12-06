@@ -62,6 +62,8 @@ app.all('/api/qb-data', qbData);
 app.all('/api/jobber-data', jobberDataHandler);
 app.post('/api/lights-measure', lightsMeasure);
 app.all('/api/quo', quoHandler);
+app.all('/estimate/:token', (req, res) => { Object.defineProperty(req, 'query', { value: { ...req.query, key: 'estimate-page', token: req.params.token } }); return appStateHandler(req, res); });
+app.all('/options/:token', (req, res) => { Object.defineProperty(req, 'query', { value: { ...req.query, action: 'lightsbot-options', token: req.params.token } }); return quoHandler(req, res); });
 app.all('/api/gmail', gmailHandler);
 app.get('/api/gmail-callback', gmailHandler);
 app.all('/api/jobber-today', jobberTodayHandler);
