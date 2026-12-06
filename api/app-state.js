@@ -1277,7 +1277,7 @@ async function handleEstimatePage(req, res) {
       try { const { sendPush } = await import('../lib/push.js'); await sendPush({ title: `👀 ${loLead.first || 'They'} opened their options`, body: loLead.houseAddr || '', url: '/lights-bot', tag: `lo-view-${token}` }); } catch { /* best effort */ }
     }
     // Two steps on the same link: 1) the mockup, "is this what you want?" (no price)  2) after Jude sends it, the price.
-    const est = lo.value.est || {}; const priced = !!lo.value.priceSentAt;
+    const est = lo.value.est || {}; const priced = true; // the full page only goes out with the price (the mockup alone is /mockup/<token>)
     const tapped = priced ? lo.value.pick?.k || '' : lo.value.design?.k || '';
     const m$ = (n) => `$${(Number(n) || 0).toLocaleString('en-US')}`;
     const offer = (() => { const f = String(loLead.form || '').toLowerCase(); return f.includes('$150') ? '$150 off your install' : f.includes('door') ? 'Free front door lights' : f.includes('wreath') ? 'Free 24" wreath' : ''; })();

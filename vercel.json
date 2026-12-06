@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/mockup/:token",
+      "destination": "/api/quo?action=lightsbot-options&view=mockup&token=:token"
+    },
+    {
       "source": "/options/:token",
       "destination": "/api/quo?action=lightsbot-options&token=:token"
     },

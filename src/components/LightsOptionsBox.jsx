@@ -20,10 +20,11 @@ export default function LightsOptionsBox({ api, phone, onChange }) {
   const o = d.o; const est = o?.est;
   const ft = o ? (o.feet?.easy || 0) + (o.feet?.medium || 0) + (o.feet?.hard || 0) : 0;
   const step = !o || o.status !== 'ready' ? 0 : !o.designSentAt ? 1 : !o.design ? 2 : o.design.k === 'change' && !o.priceSentAt ? 3 : !o.priceSentAt ? 4 : 5;
-  const status = ['', 'Mockup ready, check it and send', 'Mockup sent, waiting on them', '✏️ They want changes: remake it, then send again', '👍 They like it. Check the footage, then send the price', `Price sent${o?.pick ? ` · they tapped ${o.pick.k === 'yes' ? '"set a time" 🎯' : '"more than I wanted" 💸'}` : ''}`][step];
+  const status = ['', 'Mockup ready, check it and send', 'Mockup sent, waiting on them', `✏️ They want: ${String(o?.design?.note || '').replace(/^\s*CHANGE:\s*/i, '')} → type it below, Make again, send again`, '👍 They like it. Check the footage, then send the price', `Price sent${o?.pick ? ` · they tapped ${o.pick.k === 'yes' ? '"set a time" 🎯' : '"more than I wanted" 💸'}` : ''}`][step];
   const n = (v) => Number(v) || 0;
   // On this computer the page lives on the local server, not the live site (not pushed yet).
-  const pageUrl = d.url && window.location.hostname === 'localhost' ? d.url.replace(/^https:\/\/hub\.heyjudeslawncare\.com/, 'http://localhost:3001') : d.url;
+  const local = (u) => (u && window.location.hostname === 'localhost' ? u.replace(/^https:\/\/hub\.heyjudeslawncare\.com/, 'http://localhost:3001') : u);
+  const pageUrl = local(d.url); const mockUrl = local(d.url?.replace('/estimate/', '/mockup/'));
 
   return (
     <div className="rounded-lg bg-[#00DF00]/10 p-2 space-y-2">
@@ -54,7 +55,8 @@ export default function LightsOptionsBox({ api, phone, onChange }) {
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        {o?.status === 'ready' && <a href={pageUrl} target="_blank" rel="noreferrer" className={btn}>See their page</a>}
+        {o?.status === 'ready' && <a href={mockUrl} target="_blank" rel="noreferrer" className={btn}>See mockup link</a>}
+        {o?.status === 'ready' && <a href={pageUrl} target="_blank" rel="noreferrer" className={btn}>See price page</a>}
         {!working && step !== 5 && (
           <>
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Change the mockup… (e.g. no bushes on the left)" className="min-w-0 w-64 rounded-lg border border-border-default bg-transparent px-2 py-1 text-xs text-primary" />
@@ -62,6 +64,7 @@ export default function LightsOptionsBox({ api, phone, onChange }) {
             <label className={btn}>Use my own photo<input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) call('make', 'lightsbot-live-make', { photo: await toDataUrl(f), note }); e.target.value = ''; }} /></label>
           </>
         )}
+        {step === 3 && !note && <button type="button" onClick={() => setNote(String(o?.design?.note || '').replace(/^\s*CHANGE:\s*/i, ''))} className={btn}>Use their change</button>}
         {(step === 1 || step === 3) && <button type="button" disabled={!!busy} onClick={() => call('send', 'lightsbot-live-senddesign')} className={go}>{busy === 'send' ? 'Sending…' : '✅ Send the mockup'}</button>}
         {step === 4 && !m && <button type="button" onClick={() => setM({ feet: { ...o.feet }, bushes: o.bushes || 0, trees: o.trees || 0, low: '', high: '' })} className={btn}>Fix footage</button>}
         {step === 4 && !m && <button type="button" disabled={!!busy} onClick={() => call('price', 'lightsbot-live-sendprice')} className={go}>{busy === 'price' ? 'Sending…' : '💲 Send the price'}</button>}

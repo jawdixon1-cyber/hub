@@ -35,17 +35,17 @@ const DETAILS = {
     ['Measure (by itself)', 'Reads their Google photo: feet of roofline (easy / medium / hard), counts bushes and trees.'],
     ['Mockup (by itself)', 'One picture of exactly what they asked for, in their color.'],
     ['Notification', "🖼️ Sarah's mockup is ready · tap to check it and send"],
-    ['You tap Send the mockup', "Here's your house lit up 🎄 [link]\n\nDoes this look like what you want?"],
-  ], foot: 'Their page shows the full lights page with their mockup + what we\'d light at the bottom. No price yet. Buttons: "Yes, that\'s it 👍" / "I want to change something".' },
+    ['You tap Send the mockup', "Here's your house lit up 🎄 [link]\n\nIs this what you had in mind?"],
+  ], foot: 'The link is just their picture (it even shows as a preview in their texts). No price yet. They answer by text.' },
   design: { title: 'Getting the mockup right', items: [
-    ['They tap Yes', 'Bot: "Awesome! Let me put your price together." You get a notification.'],
+    ['They say yes', 'Bot: "Awesome! Let me put your price together." You get a notification.'],
     ['They want changes', 'Bot asks what to change, then hands it to you. Type the change in Hub ("no bushes on the left"), Make again, Send the mockup again.'],
   ] },
   price: { title: 'The price', items: [
     ['You check', 'Footage by easy / medium / hard + bushes / trees. Fix anything that looks off, or type your own range.'],
     ['Price', '$7 / $9 / $10 per ft ($600 min) + $80 a bush, $200 a tree, $150 a wreath, shown as a range.'],
     ['You tap Send the price', "Perfect! Your rough price is $1,670–$2,040. It's all on your page: [link]\n\nWhat day works for me to swing by and lock it in?"],
-    ['Their page now shows', 'The range + what\'s included (their offer, install, timer, January take-down). Buttons: "Sounds good, let\'s set a time 👍" / "That\'s more than I wanted to spend".'],
+    ['Their full page (sent with the price)', 'The whole lights page with their house, the range + what\'s included (their offer, install, timer, January take-down). Buttons: "Sounds good, let\'s set a time 👍" / "That\'s more than I wanted to spend".'],
     ['They give a day', 'Notification: go sell.'],
   ] },
   follow2: { title: 'Follow-ups after the link (if they don\'t answer)', items: [
