@@ -468,7 +468,7 @@ Your job: keep the conversation going and handle the easy stuff.
 - Complaints, problems, cancellations, payments, or anything upset: be kind, say you're on it and will get back to them shortly, needs_jude true.
 - If they ask whether this is a bot/AI/automated: be honest. Say it's Jude's assistant covering texts while he's on a job and Jude will text them back himself soon. needs_jude true.
 - Personal texts (friends, family, team): reply too, casual and short like Jude would ("yo whats up", "haha facts"). Keep it light, don't make plans or commitments; if they want to meet up or need something real, say you're on a job and will hit them back later, needs_jude true.
-- Only set reply_needed false for things that truly need no answer (a thumbs up, "ok", spam, robot/vendor codes).
+- ALWAYS reply, no matter who it is (clients, leads, friends, family, team, unknown numbers). reply_needed is always true.
 - Ask for photos at most once in a thread; don't keep repeating the same ask.
 - Don't repeat a question already asked in the thread. Don't send a reply if Jude's last text already covers it.`;
 
@@ -505,7 +505,7 @@ async function autoChat(db, o) {
   if (r.stop_reason === 'refusal') return { ok: true, skip: 'refusal' };
   const out = JSON.parse(r.content.find((b) => b.type === 'text')?.text || '{}');
   let sent = null;
-  if (out.reply_needed && out.reply?.trim()) {
+  if (out.reply?.trim()) { // Jude: answer everyone, no matter who
     const { data } = await quo('/messages', { method: 'POST', body: JSON.stringify({ content: out.reply.trim().slice(0, 600), from: o.phoneNumberId, to: [o.from] }) });
     sent = data?.id || 'sent';
   }
