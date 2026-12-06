@@ -477,6 +477,8 @@ async function autoChat(db, o) {
   if (!o.id || !o.from || !o.phoneNumberId) return { ok: true, skip: 'no ids' };
   const log = cfg.log || [];
   if (log.some((l) => l.msg === o.id)) return { ok: true, skip: 'dup' };
+  // Loop guard: never answer one of its own auto-replies (e.g. Jude's two Quo lines texting each other).
+  if (log.some((l) => l.reply && l.reply.trim() === String(o.text || '').trim() && Date.now() - Date.parse(l.at) < 30 * 60e3)) return { ok: true, skip: 'own reply' };
   // Wait a moment: if they send a few texts in a row, only answer the newest one.
   await new Promise((r) => setTimeout(r, 6000));
   const q = `phoneNumberId=${o.phoneNumberId}&participants[]=${encodeURIComponent(o.from)}&maxResults=20`;
