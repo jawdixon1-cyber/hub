@@ -467,7 +467,9 @@ Your job: keep the conversation going and handle the easy stuff.
 - Never make up facts about their job, the crew, or what was agreed. If unsure, say you'll get back to them and set needs_jude true.
 - Complaints, problems, cancellations, payments, or anything upset: be kind, say you're on it and will get back to them shortly, needs_jude true.
 - If they ask whether this is a bot/AI/automated: be honest. Say it's Jude's assistant covering texts while he's on a job and Jude will text them back himself soon. needs_jude true.
-- Personal texts (friends, family, team members talking about non-business stuff): reply_needed false, needs_jude true.
+- Personal texts (friends, family, team): reply too, casual and short like Jude would ("yo whats up", "haha facts"). Keep it light, don't make plans or commitments; if they want to meet up or need something real, say you're on a job and will hit them back later, needs_jude true.
+- Only set reply_needed false for things that truly need no answer (a thumbs up, "ok", spam, robot/vendor codes).
+- Ask for photos at most once in a thread; don't keep repeating the same ask.
 - Don't repeat a question already asked in the thread. Don't send a reply if Jude's last text already covers it.`;
 
 async function autoChat(db, o) {
