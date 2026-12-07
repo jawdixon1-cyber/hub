@@ -1317,7 +1317,7 @@ async function handleEstimatePage(req, res) {
     : `<p class="hje-eyebrow" style="margin-top:14px!important">What we&#8217;d light</p>
             <ul class="hje-inc">${inc.map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>`}
             ${priced ? '<p class="hje-rough">From a photo, so it could be off a little. Jude confirms your exact price in person.</p>' : '<p class="hje-rough">Does this look like what you want? Once it does, we&#8217;ll send your price.</p>'}
-            <div class="hje-done" id="hje-done"${tapped ? '' : ' hidden'}>${escHtml(msg[tapped] || '')}</div>
+            ${priced ? '' : `<div class="hje-done" id="hje-done"${tapped ? '' : ' hidden'}>${escHtml(msg[tapped] || '')}</div>`}
             ${priced
     ? `<a class="hje-yesbtn" href="${smsTo('The estimate looks good. Let\u2019s set a time to meet.')}">Accept, let&#8217;s set a time 👍</a>
             <a class="hje-txtbtn" href="${smsTo('I\u2019d like to change what gets lit: ')}">I want to change something ✏️</a>
