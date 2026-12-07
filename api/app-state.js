@@ -1284,15 +1284,14 @@ async function handleEstimatePage(req, res) {
     const inc = priced ? [...(est.items || []), ...(offer ? [`🎁 ${offer}`] : []), 'Install, timer, and take-down in January', 'We maintain them all season'] : (est.items || []);
     // What they get, sold like it should be: their own lights first, their offer, then everything we do for them.
     const perks = [
-      ...(est.items || []).map((x) => ['✨', x, 'Custom-fit to your home and planned to the foot']),
-      ...(offer ? [['🎁', offer, 'Your offer is locked in']] : []),
-      ['🪜', 'We hang every single bulb', 'You never touch a ladder. Clipped on clean, no damage to your roof or gutters'],
-      ['⏲️', 'Lights up by itself at dusk', 'Timer set for you. Nothing to remember, nothing to plug in'],
-      ['🔧', 'Bulb goes out? We fix it', 'All season long, on us'],
-      ['🗓️', 'Down in January, guaranteed', 'Or your money back (weather and safety permitting)'],
-      ['📦', 'We store it all for you', 'No boxes in your attic. Ready to go next year'],
-      ['🏆', 'The best house on the block', 'Commercial-grade bulbs, 7x brighter than hardware-store ones'],
-      ['🛡️', 'Fully insured ($1M)', '5.0 stars on Google from your neighbors'],
+      ...(est.items || []).map((x) => ['✨', x, 'Custom-fit to your home']),
+      ...(offer ? [['🎁', offer, 'Your offer, locked in']] : []),
+      ['💡', 'We bring the lights', 'Commercial-grade and energy efficient. It&#8217;s a rental, so there&#8217;s nothing to buy and nothing to store'],
+      ['🪜', 'We put them up', 'You never touch a ladder. Clipped on clean, no damage to your roof or gutters'],
+      ['⏲️', 'Timer set for you', 'They come on by themselves at dusk. Nothing to remember'],
+      ['🔧', 'We keep them shining', 'Bulb goes out? We come fix it, all season'],
+      ['🗓️', 'Down in January or your money back', 'We book your takedown the day you say yes, so you know when they go up and when they come down'],
+      ['🛋️', 'You do nothing', 'Seriously. Sit back and enjoy the best house on the block'],
     ];
     const msg = priced
       ? { yes: 'Got it! Jude will text you to set up a time.', none: 'No problem! Jude will text you to talk it over.' }
@@ -1304,8 +1303,10 @@ async function handleEstimatePage(req, res) {
             <p class="hje-price">${m$(est.low)} – ${m$(est.high)}</p>` : ''}
             ${priced
     ? `<p class="hje-eyebrow" style="margin-top:16px!important">Everything you get 🎄</p>
-            <ul class="hje-perks">${perks.map(([i, t, d]) => `<li><span>${i}</span><div><b>${escHtml(t)}</b><small>${escHtml(d)}</small></div></li>`).join('')}</ul>
-            <p class="hje-kicker">No ladders. No tangled boxes. No January chore.<br>Just the best-looking house on your street 🎅</p>`
+            <ul class="hje-perks">${perks.map(([i, t, d]) => `<li><span>${i}</span><div><b>${escHtml(t)}</b><small>${d}</small></div></li>`).join('')}</ul>
+            <p class="hje-kicker">No ladders. No tangled boxes. No January chore 🎅</p>
+            <p class="hje-eyebrow" style="margin-top:16px!important">What happens next</p>
+            <ol class="hje-next"><li><b>Tap the button below</b></li><li><b>Jude comes out and measures</b> so you get your exact price</li><li><b>We pick your install day</b> and your January takedown day</li></ol>`
     : `<p class="hje-eyebrow" style="margin-top:14px!important">What we&#8217;d light</p>
             <ul class="hje-inc">${inc.map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>`}
             ${priced ? '<p class="hje-rough">From a photo, so it could be off a little. Jude confirms your exact price in person.</p>' : '<p class="hje-rough">Does this look like what you want? Once it does, we&#8217;ll send your price.</p>'}
@@ -1324,6 +1325,7 @@ async function handleEstimatePage(req, res) {
     #quote .hje-perks li>span{font-size:22px;line-height:1}
     #quote .hje-perks b{display:block;font-size:15px;line-height:1.25}
     #quote .hje-perks small{display:block;font-size:12.5px;font-weight:500;opacity:.75;margin-top:3px;line-height:1.35}
+    #quote .hje-next{margin:8px 0 0;padding-left:22px;text-align:left;line-height:1.5}#quote .hje-next li{margin:4px 0}
     #quote .hje-kicker{margin:14px 0 0!important;font-weight:800;font-size:15.5px;line-height:1.4;text-align:center}
     @media (max-width:520px){#quote .hje-perks{grid-template-columns:1fr}}
     #quote .hje-yesbtn{display:block;width:100%;margin:16px 0 0;padding:14px;border:0;border-radius:12px;background:#00DF00;color:#000;font:800 17px Poppins,system-ui,sans-serif;cursor:pointer}
