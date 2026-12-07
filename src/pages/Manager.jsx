@@ -18,6 +18,11 @@ export default function Manager() {
   const [err, setErr] = useState('');
   const [open, setOpen] = useState({ follow: false, more: false });
   const [start, setStart] = useState(null); // how many were on the list when the page opened
+  const [filter, setFilterRaw] = useState(() => { try { return localStorage.getItem('mgr-filter') || 'all'; } catch { return 'all'; } });
+  const [focusMode, setFocusRaw] = useState(() => { try { return localStorage.getItem('mgr-focus') === '1'; } catch { return false; } });
+  const [passed, setPassed] = useState([]); // cards passed on in focus mode (this visit only)
+  const setFilter = (v) => { setFilterRaw(v); try { localStorage.setItem('mgr-filter', v); } catch { /* private mode */ } };
+  const setFocus = (v) => { setFocusRaw(v); try { localStorage.setItem('mgr-focus', v ? '1' : '0'); } catch { /* private mode */ } };
 
   const api = useCallback(async (action, body, method) => {
     const r = await fetch(`/api/quo?action=${action}`, {
@@ -135,6 +140,28 @@ export default function Manager() {
     return { newLeads: by('new_lead'), owe: by('owe'), followUp: by('follow_up'), needs };
   }, [data, tomorrow]);
 
+  // One list in order of importance. Lower score = do it sooner.
+  const queue = useMemo(() => {
+    const out = [];
+    (tomorrow?.today || []).forEach((t) => out.push({ k: `t-${t.id}`, kind: 'today', t, cat: 'tasks', who: t.who, score: t.kind === 'look' ? 15 : /Overdue/.test(t.line) ? 40 : 32 }));
+    (tomorrow?.list || []).filter((c) => !c.sent).forEach((c) => out.push({ k: `c-${c.id}`, kind: 'confirm', c, cat: 'clients', who: c.who, score: 26 }));
+    groups.needs.forEach((it) => {
+      const sec = sectionOf(it);
+      const types = (it.actions || []).map((a) => a.type);
+      const money = types.includes('money');
+      const cat = money ? 'money' : !it.src?.isClient && (sec === 'new_lead' || sec === 'follow_up' || it.src?.requestId || types.some((t) => ['estimate', 'quote', 'schedule'].includes(t))) ? 'leads' : 'clients';
+      const base = { new_lead: 10, owe: 20, follow_up: 36 }[sec] ?? 30;
+      out.push({ k: `i-${it.srcId}`, kind: 'item', it, cat, who: it.src?.who, score: (URG[it.urgency] ?? 3) * 12 + base - (money ? 6 : 0) });
+    });
+    return out.sort((a, b) => a.score - b.score);
+  }, [groups, tomorrow]);
+  const shown = queue.filter((e) => filter === 'all' || e.cat === filter);
+  const ahead = shown.filter((e) => !passed.includes(e.k));
+  const passFor = (e) => {
+    setPassed((p) => [...p, e.k]);
+    if (e.kind === 'item') api('manager-feedback', { srcId: e.it.srcId, key: e.it.key, idx: -1, label: e.it.actions?.[0]?.label || e.it.headline, type: 'card', outcome: 'passed on it for now', who: e.who }).catch(() => {});
+  };
+
   const left = groups.needs.length + (tomorrow?.list || []).filter((c) => !c.sent).length + (tomorrow?.today || []).length;
   if (data && tomorrow && start === null) setStart(left); // first full load sets the day's total
   const total = Math.max(start || 0, left);
@@ -151,7 +178,11 @@ export default function Manager() {
     return [...waiting, ...later].sort((a, b) => (a.until > b.until ? 1 : -1));
   }, [data]);
 
-  const card = (it) => <ItemCard key={it.srcId} api={api} onLater={later} it={it} focus={data.focus === it.srcId} busy={busy} onSend={sendText} onMark={markAction} onClear={clearItem} onTeach={teach} />;
+  const renderEntry = (e, big) => {
+    if (e.kind === 'today') return <TodayRow key={e.k} t={e.t} onDone={completeToday} onEdit={editTask} />;
+    if (e.kind === 'confirm') return <ConfirmRow key={e.k} c={e.c} busy={busy} onSend={sendConfirm} onSkip={skipConfirm} startOpen={big} />;
+    return <ItemCard key={e.k} api={api} onLater={later} it={e.it} focus={big || data.focus === e.it.srcId} busy={busy} onSend={sendText} onMark={markAction} onClear={clearItem} onTeach={teach} />;
+  };
 
   return (
     <div className="w-full px-4 md:px-8 py-6">
@@ -215,17 +246,49 @@ export default function Manager() {
         {err && <p className="mt-3 text-sm text-red-400">{err}</p>}
         {!data && !err && <p className="mt-6 text-sm text-muted">Loading…</p>}
         {data && (
-          <div className="mt-6 space-y-7">
+          <div className="mt-5 space-y-5">
+            <DoneForYou data={data} upcoming={upcoming} />
             {tomorrow && left === 0 && <AllClear />}
-            <Group title="Today" hint="Jobber tasks and assessments" count={(tomorrow?.today || []).length}>
-              {(tomorrow?.today || []).map((t) => <TodayRow key={t.id} t={t} onDone={completeToday} onEdit={editTask} />)}
-            </Group>
-            <Group title={`Confirm ${tomorrow?.word || 'tomorrow'}`} hint={`Visits on ${tomorrow?.word || 'tomorrow'}'s schedule`} count={(tomorrow?.list || []).filter((c) => !c.sent).length} show={(tomorrow?.list || []).length > 0}>
-              {(tomorrow?.list || []).map((c) => <ConfirmRow key={c.id} c={c} busy={busy} onSend={sendConfirm} onSkip={skipConfirm} />)}
-            </Group>
-            <Group title="New leads" hint="Nobody has answered them yet" count={groups.newLeads.length}>{groups.newLeads.map(card)}</Group>
-            <Group title="You owe them" hint="A quote, a link, an answer" count={groups.owe.length}>{groups.owe.map(card)}</Group>
-            <Group title="Follow up" hint="No reply yet, time to nudge" count={groups.followUp.length}>{groups.followUp.map(card)}</Group>
+
+            {queue.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {[['all', 'All'], ['leads', 'Leads'], ['clients', 'Clients'], ['money', 'Money'], ['tasks', 'Tasks']].map(([v, label]) => {
+                  const n = v === 'all' ? queue.length : queue.filter((e) => e.cat === v).length;
+                  if (v !== 'all' && !n && filter !== v) return null;
+                  return (
+                    <button key={v} onClick={() => setFilter(v)}
+                      className={`rounded-full border px-3 py-1.5 text-sm font-semibold ${filter === v ? 'border-emerald-500 bg-emerald-500/15 text-primary' : 'border-border-subtle text-tertiary hover:text-primary'}`}>
+                      {label} <span className="text-muted font-normal">{n}</span>
+                    </button>
+                  );
+                })}
+                <span className="flex-1" />
+                <div className="flex rounded-full border border-border-subtle p-0.5 text-sm font-semibold">
+                  <button onClick={() => setFocus(false)} className={`rounded-full px-3 py-1 ${!focusMode ? 'bg-primary/10 text-primary' : 'text-muted'}`}>List</button>
+                  <button onClick={() => setFocus(true)} className={`rounded-full px-3 py-1 ${focusMode ? 'bg-primary/10 text-primary' : 'text-muted'}`}>Focus</button>
+                </div>
+              </div>
+            )}
+
+            {focusMode ? (
+              ahead.length > 0 ? (
+                <div className="space-y-3">
+                  <p className="text-xs font-bold uppercase tracking-wide text-muted">Next up · {catLabel(ahead[0].cat)}</p>
+                  {renderEntry(ahead[0], true)}
+                  <div className="flex items-center gap-3 text-sm">
+                    <button onClick={() => passFor(ahead[0])} className="rounded-lg border border-border-subtle px-3 py-1.5 font-semibold text-tertiary hover:text-primary">Not now, next one</button>
+                    {ahead.length > 1 && <span className="min-w-0 truncate text-muted">Then: {ahead.slice(1, 3).map((e) => e.who).join(' · ')}{ahead.length > 3 ? ` · ${ahead.length - 3} more` : ''}</span>}
+                  </div>
+                </div>
+              ) : shown.length > 0 ? (
+                <div className="rounded-2xl border border-border-subtle bg-card px-5 py-6 text-center">
+                  <p className="font-bold text-primary">You went through them all.</p>
+                  <button onClick={() => setPassed([])} className="mt-3 rounded-lg bg-primary/10 px-4 py-2 text-sm font-semibold text-primary">Show the {shown.length} you passed on</button>
+                </div>
+              ) : null
+            ) : (
+              <div className="space-y-2">{shown.map((e) => renderEntry(e, false))}</div>
+            )}
 
             {upcoming.length > 0 && (
               <div className="border-t border-border-subtle pt-3">
@@ -255,6 +318,39 @@ function sectionOf(it) {
   return 'owe';
 }
 const last10 = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+const catLabel = (c) => ({ leads: 'Lead', clients: 'Client', money: 'Money', tasks: 'Task' }[c] || '');
+
+// What the office manager already handled on its own, so Jude sees the work without doing it.
+function DoneForYou({ data, upcoming }) {
+  const [open, setOpen] = useState(false);
+  const items = data?.items || [];
+  const sorted = items.filter((x) => x.status === 'done');
+  const waiting = upcoming.filter((u) => u.label.startsWith('Nudge'));
+  const later = upcoming.length - waiting.length;
+  const drafted = items.filter((x) => x.status === 'needs_you' && (x.actions || []).some((a) => a.draft)).length;
+  const lines = [
+    sorted.length > 0 && [`Read ${sorted.length} conversation${sorted.length === 1 ? '' : 's'} that need nothing from you`, sorted.map((x) => x.src?.who).filter(Boolean)],
+    drafted > 0 && [`Wrote ${drafted} text${drafted === 1 ? '' : 's'} for you to send`, []],
+    waiting.length > 0 && [`Watching ${waiting.length} ${waiting.length === 1 ? 'person' : 'people'} who owe you an answer. Nudges them every 2 days`, waiting.map((w) => w.who).filter(Boolean)],
+    later > 0 && [`Holding ${later} for later. They come back on their day`, []],
+  ].filter(Boolean);
+  if (!lines.length) return null;
+  return (
+    <section className="rounded-2xl border border-border-subtle bg-card px-4 py-3">
+      <button onClick={() => setOpen((v) => !v)} className="flex w-full items-center gap-2 text-sm font-bold text-primary">
+        🤖 Done for you <span className="font-normal text-muted">· {lines.length}</span><span className="flex-1" /><ChevronDown size={16} className={open ? '' : '-rotate-90'} />
+      </button>
+      <div className="mt-1.5 space-y-1">
+        {lines.map(([text, who]) => (
+          <div key={text} className="text-sm text-tertiary">
+            <span className="text-emerald-500">✓</span> {text}
+            {open && who.length > 0 && <p className="ml-4 text-xs text-muted">{who.slice(0, 12).join(', ')}{who.length > 12 ? ` +${who.length - 12}` : ''}</p>}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 const VERSES = [
   ['Come to me, all you who are weary and burdened, and I will give you rest.', 'Matthew 11:28'],
@@ -352,8 +448,8 @@ function Group({ title, hint, count, show = true, children }) {
   );
 }
 
-function ConfirmRow({ c, busy, onSend, onSkip }) {
-  const [open, setOpen] = useState(false);
+function ConfirmRow({ c, busy, onSend, onSkip, startOpen = false }) {
+  const [open, setOpen] = useState(startOpen);
   const [text, setText] = useState(c.draft);
   const sending = busy === `confirm-${c.id}`;
   return (
