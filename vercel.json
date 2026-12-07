@@ -129,6 +129,9 @@
     },
     "api/cron/sync-jobber.js": {
       "maxDuration": 300
+    },
+    "api/mcp.js": {
+      "maxDuration": 300
     }
   },
   "crons": [
