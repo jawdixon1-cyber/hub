@@ -1292,8 +1292,8 @@ async function handleEstimatePage(req, res) {
       ['📦', 'Takedown', 'We take them down and store them'],
       ['🗓️', 'Takedown guarantee', 'Down in January or your money back'],
       ['🎯', 'Color-matched wire', 'Not the cheap green cord'],
-      ['⏲️', 'Timer', 'On at dusk, by itself'],
-      ['🛡️', 'Fully insured ($1M)', 'No risk on you'],
+      ['⏲️', 'Automatic timer', 'On at dusk, by itself'],
+      ['🛡️', 'Fully insured', 'You&#8217;re covered. If anything happens, it&#8217;s on us, not you'],
     ];
     // Their answer is a text to Jude: each button opens their Messages app with it written for them.
     const who = [loLead.first ? `it\u2019s ${loLead.first}` : '', street ? `at ${street}` : ''].filter(Boolean).join(' ');
