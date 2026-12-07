@@ -1310,6 +1310,9 @@ async function handleEstimatePage(req, res) {
     ? `<p class="hje-eyebrow" style="margin-top:16px!important">All of this is included 🎄</p>
             <ul class="hje-perks">${perks.map(([i, t, d]) => `<li><span>${i}</span><div><b>${escHtml(t)}</b><small>${d}</small></div></li>`).join('')}</ul>
             <p class="hje-kicker">You do nothing. We do all of it 🎅</p>
+            <p class="hje-eyebrow" style="margin-top:16px!important">Do a multi-year agreement and save</p>
+            <div class="hje-my">${[[2, 5], [3, 10]].map(([y, pc]) => `<div><b>${y} years</b><em>Save ${pc}%</em><span>${m$(Math.round((Number(est.low) || 0) * (100 - pc) / 100))} – ${m$(Math.round((Number(est.high) || 0) * (100 - pc) / 100))}<small> a season</small></span></div>`).join('')}</div>
+            <p class="hje-cap2">Your price is locked every season. Cancel early and you just pay back the discount you used.</p>
             <p class="hje-eyebrow" style="margin-top:16px!important">What happens next</p>
             <ol class="hje-steps3"><li><b>Tap accept below</b> to send Jude a text saying you accept</li><li><b>We&#8217;ll schedule a time to meet with you</b></li><li><b>You get an exact price</b> based on measurements</li></ol>`
     : `<p class="hje-eyebrow" style="margin-top:14px!important">What we&#8217;d light</p>
@@ -1340,6 +1343,13 @@ async function handleEstimatePage(req, res) {
     #quote .hje-a2row{display:flex;gap:10px;margin-top:10px}
     #quote .hje-a2{flex:1;border:1px solid rgba(255,255,255,.3);color:#f6f3ee!important}
     #quote .hje-a2 span{font-size:15px!important}
+    #quote .hje-my{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+    #quote .hje-my div{padding:12px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,207,107,.35);text-align:center}
+    #quote .hje-my b{display:block;font-size:16px}
+    #quote .hje-my em{display:inline-block;margin:4px 0;padding:2px 9px;border-radius:999px;background:#00DF00;color:#000;font-style:normal;font-weight:800;font-size:12px}
+    #quote .hje-my span{display:block;font-weight:700;font-size:15px}
+    #quote .hje-my small{font-weight:500;opacity:.7;font-size:12px}
+    #quote .hje-cap2{margin:8px 0 0!important;text-align:center;font-size:12.5px;opacity:.75}
     #quote .hje-kicker{margin:14px 0 0!important;font-weight:800;font-size:15.5px;line-height:1.4;text-align:center}
     @media (max-width:520px){#quote .hje-perks{grid-template-columns:1fr}}
     #quote .hje-yesbtn{display:block;width:100%;margin:16px 0 0;padding:14px;border:0;border-radius:12px;background:#00DF00;color:#000;font:800 17px Poppins,system-ui,sans-serif;cursor:pointer}
