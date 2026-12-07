@@ -1284,13 +1284,15 @@ async function handleEstimatePage(req, res) {
     const inc = priced ? [...(est.items || []), ...(offer ? [`🎁 ${offer}`] : []), 'Install, timer, and take-down in January', 'We maintain them all season'] : (est.items || []);
     // What they get, sold like it should be: their own lights first, their offer, then everything we do for them.
     const perks = [
-      ...(est.items || []).map((x) => ['✨', x, 'Custom-fit to your home']),
+      ...(est.items || []).map((x) => ['✨', String(x).replace(/\babout\s+[\d,.]+\s*(ft|feet)\.?\s*(of\s+)?/i, ''), 'Custom-fit to your home']), // no footage on the page
       ...(offer ? [['🎁', offer, 'Your offer, locked in']] : []),
       ['💡', 'We bring the lights', 'Commercial-grade and energy efficient. It&#8217;s a rental, so there&#8217;s nothing to buy and nothing to store'],
       ['🪜', 'We put them up', 'You never touch a ladder. Clipped on clean, no damage to your roof or gutters'],
+      ['🎯', 'Color-matched wire', 'Pulled tight and matched to your roof and gutters. Not that cheap green cord'],
       ['⏲️', 'Timer set for you', 'They come on by themselves at dusk. Nothing to remember'],
       ['🔧', 'We keep them shining', 'Bulb goes out? We come fix it, all season'],
       ['🗓️', 'Down in January or your money back', 'We book your takedown the day you say yes, so you know when they go up and when they come down'],
+      ['🛡️', 'Fully insured ($1M)', 'Rest assured. Your home is covered and none of the risk is on you'],
       ['🛋️', 'You do nothing', 'Seriously. Sit back and enjoy the best house on the block'],
     ];
     const msg = priced
