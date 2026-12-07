@@ -1313,13 +1313,13 @@ async function handleEstimatePage(req, res) {
             <ul class="hje-perks">${perks.map(([i, t, d]) => `<li><span>${i}</span><div><b>${escHtml(t)}</b><small>${d}</small></div></li>`).join('')}</ul>
             <p class="hje-kicker">No ladders. No tangled boxes. No January chore 🎅</p>
             <p class="hje-eyebrow" style="margin-top:16px!important">What happens next</p>
-            <ol class="hje-next"><li><b>Text Jude</b> with a button below</li><li><b>You two pick a time to meet</b></li><li><b>Jude measures your home</b> and gets you an exact price</li></ol>`
+            <ol class="hje-next"><li><b>Tap accept below</b></li><li><b>We schedule a time to measure</b></li><li><b>You get your exact price</b></li></ol>`
     : `<p class="hje-eyebrow" style="margin-top:14px!important">What we&#8217;d light</p>
             <ul class="hje-inc">${inc.map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>`}
             ${priced ? '<p class="hje-rough">From a photo, so it could be off a little. Jude confirms your exact price in person.</p>' : '<p class="hje-rough">Does this look like what you want? Once it does, we&#8217;ll send your price.</p>'}
             <div class="hje-done" id="hje-done"${tapped ? '' : ' hidden'}>${escHtml(msg[tapped] || '')}</div>
             ${priced
-    ? `<a class="hje-yesbtn" href="${smsTo('The estimate looks good. Let\u2019s set a time to meet.')}">Looks good, let&#8217;s set a time 👍</a>
+    ? `<a class="hje-yesbtn" href="${smsTo('The estimate looks good. Let\u2019s set a time to meet.')}">Accept, let&#8217;s set a time 👍</a>
             <a class="hje-txtbtn" href="${smsTo('I\u2019d like to change what gets lit: ')}">I want to change something ✏️</a>
             <a class="hje-onone" href="${smsTo('I\u2019m going to pass for now. ')}">Not for me right now</a>
             <p class="hje-rough" style="margin-top:10px!important">Each button opens a text to Jude. Just hit send.</p>`
