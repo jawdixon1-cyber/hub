@@ -1473,6 +1473,7 @@ async function handleEstimatePage(req, res) {
     const cut = (h, from, to, put = '') => { const a0 = h.indexOf(from); const b0 = a0 < 0 ? -1 : h.indexOf(to, a0); return a0 >= 0 && b0 > a0 ? h.slice(0, a0) + put + h.slice(b0) : h; };
     html = cut(html, '<!-- 3. THE HOOK', '<!-- 2b. PROOF');
     if (loIncl) html = cut(html, '<!-- 7b. MEET JUDE', '<!-- 9. FAQ', loIncl);
+    html = cut(html, '<!-- 9. FAQ', '<!-- 10. ACTION'); // no FAQ either
   }
   // Options page: no "We light more than rooflines" chips, no multi-year plans (Jude 12-06).
   if (lo) html = html.replace(/<section style="padding:10px 0 0">\s*<div class="wrap">\s*<div class="more rv">[\s\S]*?<\/section>/, '')
