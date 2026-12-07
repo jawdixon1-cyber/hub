@@ -1284,9 +1284,9 @@ async function handleEstimatePage(req, res) {
     const inc = priced ? [...(est.items || []), ...(offer ? [`🎁 ${offer}`] : []), 'Install, timer, and take-down in January', 'We maintain them all season'] : (est.items || []);
     // What they get, sold like it should be: their own lights first, their offer, then everything we do for them.
     const perks = [
-      ...(est.items || []).map((x) => ['✨', String(x).replace(/^Roofline:\s*/i, 'Your roofline: ').replace(/\babout\s+[\d,.]+\s*(ft|feet)\.?\s*(of\s+)?/i, ''), 'Custom-fit to your home']), // no footage on the page
+      ['💡', 'We provide the lights', `C9 ${escHtml(lo.value.want?.color || 'warm white')} bulbs. Commercial-grade, energy-efficient and 7x brighter than hardware-store ones. It&#8217;s a rental, nothing to buy`],
+      ...(est.items || []).filter((x) => !/^roofline/i.test(String(x))).map((x) => ['✨', String(x), 'Included in your price']),
       ...(offer ? [['🎁', offer, 'Your offer, locked in']] : []),
-      ['💡', 'Bulbs', 'Commercial-grade, energy-efficient. Rental, nothing to buy'],
       ['🪜', 'Install', 'We put them up'],
       ['🔧', 'Maintenance', 'Bulb goes out, we fix it'],
       ['📦', 'Takedown', 'We take them down and store them'],
