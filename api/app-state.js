@@ -1282,6 +1282,18 @@ async function handleEstimatePage(req, res) {
     const m$ = (n) => `$${(Number(n) || 0).toLocaleString('en-US')}`;
     const offer = (() => { const f = String(loLead.form || '').toLowerCase(); return f.includes('$150') ? '$150 off your install' : f.includes('door') ? 'Free front door lights' : f.includes('wreath') ? 'Free 24" wreath' : ''; })();
     const inc = priced ? [...(est.items || []), ...(offer ? [`🎁 ${offer}`] : []), 'Install, timer, and take-down in January', 'We maintain them all season'] : (est.items || []);
+    // What they get, sold like it should be: their own lights first, their offer, then everything we do for them.
+    const perks = [
+      ...(est.items || []).map((x) => ['✨', x, 'Custom-fit to your home and planned to the foot']),
+      ...(offer ? [['🎁', offer, 'Your offer is locked in']] : []),
+      ['🪜', 'We hang every single bulb', 'You never touch a ladder. Clipped on clean, no damage to your roof or gutters'],
+      ['⏲️', 'Lights up by itself at dusk', 'Timer set for you. Nothing to remember, nothing to plug in'],
+      ['🔧', 'Bulb goes out? We fix it', 'All season long, on us'],
+      ['🗓️', 'Down in January, guaranteed', 'Or your money back (weather and safety permitting)'],
+      ['📦', 'We store it all for you', 'No boxes in your attic. Ready to go next year'],
+      ['🏆', 'The best house on the block', 'Commercial-grade bulbs, 7x brighter than hardware-store ones'],
+      ['🛡️', 'Fully insured ($1M)', '5.0 stars on Google from your neighbors'],
+    ];
     const msg = priced
       ? { yes: 'Got it! Jude will text you to set up a time.', none: 'No problem! Jude will text you to talk it over.' }
       : { yes: 'Awesome! Jude is putting your price together.', change: 'No problem! Jude will text you to see what to change.' };
@@ -1290,8 +1302,12 @@ async function handleEstimatePage(req, res) {
             <div class="hje-pic"><figure><img src="${loImg('mock')}" alt="Your house lit up"></figure></div>
             ${priced ? `<p class="hje-eyebrow" style="margin-top:18px!important">Your rough estimate</p>
             <p class="hje-price">${m$(est.low)} – ${m$(est.high)}</p>` : ''}
-            <p class="hje-eyebrow" style="margin-top:14px!important">${priced ? 'What&#8217;s included' : 'What we&#8217;d light'}</p>
-            <ul class="hje-inc">${inc.map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>
+            ${priced
+    ? `<p class="hje-eyebrow" style="margin-top:16px!important">Everything you get 🎄</p>
+            <ul class="hje-perks">${perks.map(([i, t, d]) => `<li><span>${i}</span><div><b>${escHtml(t)}</b><small>${escHtml(d)}</small></div></li>`).join('')}</ul>
+            <p class="hje-kicker">No ladders. No tangled boxes. No January chore.<br>Just the best-looking house on your street 🎅</p>`
+    : `<p class="hje-eyebrow" style="margin-top:14px!important">What we&#8217;d light</p>
+            <ul class="hje-inc">${inc.map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>`}
             ${priced ? '<p class="hje-rough">From a photo, so it could be off a little. Jude confirms your exact price in person.</p>' : '<p class="hje-rough">Does this look like what you want? Once it does, we&#8217;ll send your price.</p>'}
             <div class="hje-done" id="hje-done"${tapped ? '' : ' hidden'}>${escHtml(msg[tapped] || '')}</div>
             ${priced
@@ -1302,6 +1318,14 @@ async function handleEstimatePage(req, res) {
           </div></div>
           <p class="hje-small" style="margin-top:10px">Hey Jude&#8217;s Christmas Lights · (803) 843-0699</p>`;
     const css = `#quote .hje-inc{margin:6px 0 0;padding-left:20px;line-height:1.6}#quote .hje-inc li{margin:2px 0}
+    #quote .hje-perks{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:left}
+    #quote .hje-perks li{display:flex;gap:10px;align-items:flex-start;margin:0;padding:12px;border-radius:14px;background:rgba(255,255,255,.06)}
+    #quote .hje-perks li::before,#quote .hje-perks li::after{display:none!important}
+    #quote .hje-perks li>span{font-size:22px;line-height:1}
+    #quote .hje-perks b{display:block;font-size:15px;line-height:1.25}
+    #quote .hje-perks small{display:block;font-size:12.5px;font-weight:500;opacity:.75;margin-top:3px;line-height:1.35}
+    #quote .hje-kicker{margin:14px 0 0!important;font-weight:800;font-size:15.5px;line-height:1.4;text-align:center}
+    @media (max-width:520px){#quote .hje-perks{grid-template-columns:1fr}}
     #quote .hje-yesbtn{display:block;width:100%;margin:16px 0 0;padding:14px;border:0;border-radius:12px;background:#00DF00;color:#000;font:800 17px Poppins,system-ui,sans-serif;cursor:pointer}
     #quote .hje-onone{display:block;margin:12px auto 0;background:none;border:0;color:inherit;opacity:.7;text-decoration:underline;font:inherit;cursor:pointer}
     #quote .hje-done{background:#0b3d0b;color:#fff;border-radius:12px;padding:12px;margin:14px 0 0;text-align:center;font-weight:600}`;
