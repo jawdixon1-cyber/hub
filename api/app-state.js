@@ -1327,10 +1327,7 @@ async function handleEstimatePage(req, res) {
             ${priced ? `<p class="hje-eyebrow" style="margin-top:18px!important">Your rough estimate</p>
             <p class="hje-price">${m$(est.low)} – ${m$(est.high)}</p>` : ''}
             ${priced
-    ? `<p class="hje-eyebrow" style="margin-top:16px!important">All of this is included 🎄</p>
-            <ul class="hje-perks">${perks.map(([i, t, d]) => `<li><span>${i}</span><div><b>${escHtml(t)}</b><small>${d}</small></div></li>`).join('')}</ul>
-            <p class="hje-kicker">You do nothing. We do all of it 🎅</p>
-            <p class="hje-eyebrow" style="margin-top:16px!important">Do a multi-year agreement and save</p>
+    ? `<p class="hje-eyebrow" style="margin-top:16px!important">Do a multi-year agreement and save</p>
             <div class="hje-my">${[[2, 5], [3, 10]].map(([y, pc]) => `<div><b>${y} years</b><em>Save ${pc}%</em><span>${m$(Math.round((Number(est.low) || 0) * (100 - pc) / 100))} – ${m$(Math.round((Number(est.high) || 0) * (100 - pc) / 100))}<small> a season</small></span></div>`).join('')}</div>
             <p class="hje-cap2">Your price is locked every season. Cancel early and you just pay back the discount you used.</p>
             <p class="hje-eyebrow" style="margin-top:16px!important">What happens next</p>
@@ -1485,7 +1482,7 @@ async function handleEstimatePage(req, res) {
     html = cut(html, '<!-- 2. CONTRAST', '<!-- 3. THE HOOK'); // no comparison table
     html = cut(html, '<!-- 3. THE HOOK', '<!-- 2b. PROOF');
     html = cut(html, '<!-- 2b. PROOF', '<!-- 7b. MEET JUDE'); // no "Look closer" wire close-ups
-    html = cut(html, '<!-- 7b. MEET JUDE', '<!-- 9. FAQ'); void loIncl; // Meet Jude out; the included tiles already sit in the price card
+    html = cut(html, '<!-- 7b. MEET JUDE', '<!-- 9. FAQ', loIncl); // Meet Jude out; "All of this is included" takes its place
     html = cut(html, '<!-- 9. FAQ', '<!-- 10. ACTION'); // no FAQ either
   }
   // Options page: no "We light more than rooflines" chips, no multi-year plans (Jude 12-06).
