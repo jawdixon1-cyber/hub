@@ -1485,7 +1485,7 @@ async function handleEstimatePage(req, res) {
     html = cut(html, '<!-- 2. CONTRAST', '<!-- 3. THE HOOK'); // no comparison table
     html = cut(html, '<!-- 3. THE HOOK', '<!-- 2b. PROOF');
     html = cut(html, '<!-- 2b. PROOF', '<!-- 7b. MEET JUDE'); // no "Look closer" wire close-ups
-    if (loIncl) html = cut(html, '<!-- 7b. MEET JUDE', '<!-- 9. FAQ', loIncl);
+    html = cut(html, '<!-- 7b. MEET JUDE', '<!-- 9. FAQ'); void loIncl; // Meet Jude out; the included tiles already sit in the price card
     html = cut(html, '<!-- 9. FAQ', '<!-- 10. ACTION'); // no FAQ either
   }
   // Options page: no "We light more than rooflines" chips, no multi-year plans (Jude 12-06).
