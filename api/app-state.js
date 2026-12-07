@@ -855,11 +855,6 @@ const LQ_STEP_CSS = `    #quote .hje-yrs{display:grid;grid-template-columns:repe
     #quote .hje-stepbar button.done{opacity:.9}
     #quote .hje-stepbar button.locked{opacity:.3;cursor:not-allowed}
     @media (max-width:520px){#quote .hje-stepbar{gap:4px}#quote .hje-stepbar button{font-size:11px;gap:3px;padding:8px 1px}#quote .hje-stepbar i{width:17px;height:17px;font-size:10px}}
-    #quote a.hje-yesbtn,#quote a.hje-txtbtn{box-sizing:border-box;display:block;width:100%;text-align:center;text-decoration:none!important;border-radius:12px}
-    #quote a.hje-yesbtn{color:#000!important}
-    #quote a.hje-txtbtn{margin:14px 0 0;padding:13px;border:1px solid rgba(255,255,255,.35);color:#fff!important;font:700 16px Poppins,system-ui,sans-serif}
-    #quote a.hje-no{opacity:.8;font-weight:600}
-    #quote .hje-cap{margin:6px 0 0!important;text-align:center;font-size:13px;opacity:.7}
     #quote .hje-next{display:block;width:100%;margin:20px 0 0!important;padding:15px!important;border:0;cursor:pointer;font-size:17px}
     #quote .hje-terms{list-style:none;padding:0;margin:18px auto 0!important;max-width:460px;text-align:left;display:flex;flex-direction:column;gap:8px;padding-top:18px;border-top:1px solid rgba(255,255,255,.1)}
     #quote .hje-terms li{font-size:13.5px;line-height:1.45;color:#f6f3ee;opacity:.9}
@@ -1316,18 +1311,15 @@ async function handleEstimatePage(req, res) {
             <ul class="hje-perks">${perks.map(([i, t, d]) => `<li><span>${i}</span><div><b>${escHtml(t)}</b><small>${d}</small></div></li>`).join('')}</ul>
             <p class="hje-kicker">No ladders. No tangled boxes. No January chore 🎅</p>
             <p class="hje-eyebrow" style="margin-top:16px!important">What happens next</p>
-            <ol class="hje-next"><li><b>Tap accept below</b> to send Jude a text saying you accept</li><li><b>We&#8217;ll schedule a time to meet with you</b></li><li><b>You get an exact price</b> based on measurements</li></ol>`
+            <ol class="hje-steps3"><li><b>Tap accept below</b> to send Jude a text saying you accept</li><li><b>We&#8217;ll schedule a time to meet with you</b></li><li><b>You get an exact price</b> based on measurements</li></ol>`
     : `<p class="hje-eyebrow" style="margin-top:14px!important">What we&#8217;d light</p>
             <ul class="hje-inc">${inc.map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>`}
             ${priced ? '' : '<p class="hje-rough">Does this look like what you want? Once it does, we&#8217;ll send your price.</p>'}
             ${priced ? '' : `<div class="hje-done" id="hje-done"${tapped ? '' : ' hidden'}>${escHtml(msg[tapped] || '')}</div>`}
             ${priced
-    ? `<a class="hje-yesbtn" href="${smsTo('I accept the estimate. Let\u2019s set a time to meet.')}">Accept 👍</a>
-            <p class="hje-cap">Schedule a time to get your exact price</p>
-            <a class="hje-txtbtn" href="${smsTo('I\u2019d like to change what gets lit: ')}">Change scope ✏️</a>
-            <p class="hje-cap">Add or remove lights to change the price</p>
-            <a class="hje-txtbtn hje-no" href="${smsTo('I\u2019m going to pass on the lights.')}">Decline</a>
-            <p class="hje-cap">No follow ups</p>`
+    ? `<div class="hje-acts"><a class="hje-a1" href="${smsTo('I accept the estimate. Let\u2019s set a time to meet.')}"><span>✅ Accept</span><small>Schedule a time to get your exact price</small></a>
+            <div class="hje-a2row"><a class="hje-a2" href="${smsTo('I\u2019d like to change what gets lit: ')}"><span>Change scope</span><small>Add or remove lights to change the price</small></a>
+            <a class="hje-a2" href="${smsTo('I\u2019m going to pass on the lights.')}"><span>Decline</span><small>No follow ups</small></a></div></div>`
     : `<button type="button" class="hje-yesbtn" data-f="design" data-k="yes">Yes, that&#8217;s it 👍</button>
             <button type="button" class="hje-onone" data-f="design" data-k="change">I want to change something</button>`}
           </div></div>
@@ -1339,7 +1331,15 @@ async function handleEstimatePage(req, res) {
     #quote .hje-perks li>span{font-size:22px;line-height:1}
     #quote .hje-perks b{display:block;font-size:15px;line-height:1.25}
     #quote .hje-perks small{display:block;font-size:12.5px;font-weight:500;opacity:.75;margin-top:3px;line-height:1.35}
-    #quote .hje-next{margin:8px 0 0;padding-left:22px;text-align:left;line-height:1.5}#quote .hje-next li{margin:4px 0}
+    #quote .hje-steps3{margin:8px 0 0;padding-left:22px;text-align:left;line-height:1.5}#quote .hje-steps3 li{margin:4px 0}
+    #quote .hje-acts{margin:18px 0 0}
+    #quote .hje-acts a{box-sizing:border-box;display:flex!important;flex-direction:column;align-items:center;justify-content:center;text-align:center;text-decoration:none!important;line-height:1.2;border-radius:14px;padding:14px}
+    #quote .hje-acts a span{display:block;font:800 17px Poppins,system-ui,sans-serif}
+    #quote .hje-acts a small{display:block;font-size:12px;font-weight:600;opacity:.75;margin-top:3px}
+    #quote .hje-a1{background:#00DF00;color:#000!important}
+    #quote .hje-a2row{display:flex;gap:10px;margin-top:10px}
+    #quote .hje-a2{flex:1;border:1px solid rgba(255,255,255,.3);color:#f6f3ee!important}
+    #quote .hje-a2 span{font-size:15px!important}
     #quote .hje-kicker{margin:14px 0 0!important;font-weight:800;font-size:15.5px;line-height:1.4;text-align:center}
     @media (max-width:520px){#quote .hje-perks{grid-template-columns:1fr}}
     #quote .hje-yesbtn{display:block;width:100%;margin:16px 0 0;padding:14px;border:0;border-radius:12px;background:#00DF00;color:#000;font:800 17px Poppins,system-ui,sans-serif;cursor:pointer}
