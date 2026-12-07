@@ -1284,16 +1284,16 @@ async function handleEstimatePage(req, res) {
     const inc = priced ? [...(est.items || []), ...(offer ? [`🎁 ${offer}`] : []), 'Install, timer, and take-down in January', 'We maintain them all season'] : (est.items || []);
     // What they get, sold like it should be: their own lights first, their offer, then everything we do for them.
     const perks = [
-      ...(est.items || []).map((x) => ['✨', String(x).replace(/\babout\s+[\d,.]+\s*(ft|feet)\.?\s*(of\s+)?/i, ''), 'Custom-fit to your home']), // no footage on the page
+      ...(est.items || []).map((x) => ['✨', String(x).replace(/^Roofline:\s*/i, 'Your roofline: ').replace(/\babout\s+[\d,.]+\s*(ft|feet)\.?\s*(of\s+)?/i, ''), 'Custom-fit to your home']), // no footage on the page
       ...(offer ? [['🎁', offer, 'Your offer, locked in']] : []),
-      ['💡', 'We bring the lights', 'Commercial-grade and energy efficient. It&#8217;s a rental, so there&#8217;s nothing to buy and nothing to store'],
-      ['🪜', 'We put them up', 'You never touch a ladder. Clipped on clean, no damage to your roof or gutters'],
-      ['🎯', 'Color-matched wire', 'Pulled tight and matched to your roof and gutters. Not that cheap green cord'],
-      ['⏲️', 'Timer set for you', 'They come on by themselves at dusk. Nothing to remember'],
-      ['🔧', 'We keep them shining', 'Bulb goes out? We come fix it, all season'],
-      ['🗓️', 'Down in January or your money back', 'We book your takedown the day you say yes, so you know when they go up and when they come down'],
-      ['🛡️', 'Fully insured ($1M)', 'Rest assured. Your home is covered and none of the risk is on you'],
-      ['🛋️', 'You do nothing', 'Seriously. Sit back and enjoy the best house on the block'],
+      ['💡', 'Bulbs', 'Commercial-grade, energy-efficient. Rental, nothing to buy'],
+      ['🪜', 'Install', 'We put them up'],
+      ['🔧', 'Maintenance', 'Bulb goes out, we fix it'],
+      ['📦', 'Takedown', 'We take them down and store them'],
+      ['🗓️', 'Takedown guarantee', 'Down in January or your money back'],
+      ['🎯', 'Color-matched wire', 'Not the cheap green cord'],
+      ['⏲️', 'Timer', 'On at dusk, by itself'],
+      ['🛡️', 'Fully insured ($1M)', 'No risk on you'],
     ];
     // Their answer is a text to Jude: each button opens their Messages app with it written for them.
     const who = [loLead.first ? `it\u2019s ${loLead.first}` : '', street ? `at ${street}` : ''].filter(Boolean).join(' ');
@@ -1307,9 +1307,9 @@ async function handleEstimatePage(req, res) {
             ${priced ? `<p class="hje-eyebrow" style="margin-top:18px!important">Your rough estimate</p>
             <p class="hje-price">${m$(est.low)} – ${m$(est.high)}</p>` : ''}
             ${priced
-    ? `<p class="hje-eyebrow" style="margin-top:16px!important">Everything you get 🎄</p>
+    ? `<p class="hje-eyebrow" style="margin-top:16px!important">All of this is included 🎄</p>
             <ul class="hje-perks">${perks.map(([i, t, d]) => `<li><span>${i}</span><div><b>${escHtml(t)}</b><small>${d}</small></div></li>`).join('')}</ul>
-            <p class="hje-kicker">No ladders. No tangled boxes. No January chore 🎅</p>
+            <p class="hje-kicker">You do nothing. We do all of it 🎅</p>
             <p class="hje-eyebrow" style="margin-top:16px!important">What happens next</p>
             <ol class="hje-steps3"><li><b>Tap accept below</b> to send Jude a text saying you accept</li><li><b>We&#8217;ll schedule a time to meet with you</b></li><li><b>You get an exact price</b> based on measurements</li></ol>`
     : `<p class="hje-eyebrow" style="margin-top:14px!important">What we&#8217;d light</p>
