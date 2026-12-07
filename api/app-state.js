@@ -1471,7 +1471,9 @@ async function handleEstimatePage(req, res) {
   // and Meet Jude gives its spot to "All of this is included". Left alone if the site's markers change.
   if (lo) {
     const cut = (h, from, to, put = '') => { const a0 = h.indexOf(from); const b0 = a0 < 0 ? -1 : h.indexOf(to, a0); return a0 >= 0 && b0 > a0 ? h.slice(0, a0) + put + h.slice(b0) : h; };
+    html = cut(html, '<!-- 2. CONTRAST', '<!-- 3. THE HOOK'); // no comparison table
     html = cut(html, '<!-- 3. THE HOOK', '<!-- 2b. PROOF');
+    html = cut(html, '<!-- 2b. PROOF', '<!-- 7b. MEET JUDE'); // no "Look closer" wire close-ups
     if (loIncl) html = cut(html, '<!-- 7b. MEET JUDE', '<!-- 9. FAQ', loIncl);
     html = cut(html, '<!-- 9. FAQ', '<!-- 10. ACTION'); // no FAQ either
   }
