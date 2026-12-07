@@ -855,8 +855,11 @@ const LQ_STEP_CSS = `    #quote .hje-yrs{display:grid;grid-template-columns:repe
     #quote .hje-stepbar button.done{opacity:.9}
     #quote .hje-stepbar button.locked{opacity:.3;cursor:not-allowed}
     @media (max-width:520px){#quote .hje-stepbar{gap:4px}#quote .hje-stepbar button{font-size:11px;gap:3px;padding:8px 1px}#quote .hje-stepbar i{width:17px;height:17px;font-size:10px}}
-    #quote a.hje-yesbtn,#quote a.hje-txtbtn,#quote a.hje-onone{box-sizing:border-box;text-align:center;text-decoration:none}#quote a.hje-onone{text-decoration:underline}
-    #quote .hje-txtbtn{display:block;width:100%;margin:10px 0 0;padding:13px;border:1px solid rgba(255,255,255,.35);border-radius:12px;color:inherit;font:700 16px Poppins,system-ui,sans-serif}
+    #quote a.hje-yesbtn,#quote a.hje-txtbtn{box-sizing:border-box;display:block;width:100%;text-align:center;text-decoration:none!important;border-radius:12px}
+    #quote a.hje-yesbtn{color:#000!important}
+    #quote a.hje-txtbtn{margin:14px 0 0;padding:13px;border:1px solid rgba(255,255,255,.35);color:#fff!important;font:700 16px Poppins,system-ui,sans-serif}
+    #quote a.hje-no{opacity:.8;font-weight:600}
+    #quote .hje-cap{margin:6px 0 0!important;text-align:center;font-size:13px;opacity:.7}
     #quote .hje-next{display:block;width:100%;margin:20px 0 0!important;padding:15px!important;border:0;cursor:pointer;font-size:17px}
     #quote .hje-terms{list-style:none;padding:0;margin:18px auto 0!important;max-width:460px;text-align:left;display:flex;flex-direction:column;gap:8px;padding-top:18px;border-top:1px solid rgba(255,255,255,.1)}
     #quote .hje-terms li{font-size:13.5px;line-height:1.45;color:#f6f3ee;opacity:.9}
@@ -1316,13 +1319,15 @@ async function handleEstimatePage(req, res) {
             <ol class="hje-next"><li><b>Tap accept below</b> to send Jude a text saying you accept</li><li><b>We&#8217;ll schedule a time to meet with you</b></li><li><b>You get an exact price</b> based on measurements</li></ol>`
     : `<p class="hje-eyebrow" style="margin-top:14px!important">What we&#8217;d light</p>
             <ul class="hje-inc">${inc.map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>`}
-            ${priced ? '<p class="hje-rough">From a photo, so it could be off a little. Jude confirms your exact price in person.</p>' : '<p class="hje-rough">Does this look like what you want? Once it does, we&#8217;ll send your price.</p>'}
+            ${priced ? '' : '<p class="hje-rough">Does this look like what you want? Once it does, we&#8217;ll send your price.</p>'}
             ${priced ? '' : `<div class="hje-done" id="hje-done"${tapped ? '' : ' hidden'}>${escHtml(msg[tapped] || '')}</div>`}
             ${priced
-    ? `<a class="hje-yesbtn" href="${smsTo('The estimate looks good. Let\u2019s set a time to meet.')}">Accept, let&#8217;s set a time 👍</a>
-            <a class="hje-txtbtn" href="${smsTo('I\u2019d like to change what gets lit: ')}">I want to change something ✏️</a>
-            <a class="hje-onone" href="${smsTo('I\u2019m going to pass for now. ')}">Not for me right now</a>
-            <p class="hje-rough" style="margin-top:10px!important">Each button opens a text to Jude. Just hit send.</p>`
+    ? `<a class="hje-yesbtn" href="${smsTo('I accept the estimate. Let\u2019s set a time to meet.')}">Accept 👍</a>
+            <p class="hje-cap">Schedule a time to get your exact price</p>
+            <a class="hje-txtbtn" href="${smsTo('I\u2019d like to change what gets lit: ')}">Change scope ✏️</a>
+            <p class="hje-cap">Add or remove lights to change the price</p>
+            <a class="hje-txtbtn hje-no" href="${smsTo('I\u2019m going to pass on the lights.')}">Decline</a>
+            <p class="hje-cap">No follow ups</p>`
     : `<button type="button" class="hje-yesbtn" data-f="design" data-k="yes">Yes, that&#8217;s it 👍</button>
             <button type="button" class="hje-onone" data-f="design" data-k="change">I want to change something</button>`}
           </div></div>
