@@ -914,7 +914,7 @@ async function handleEstimatePage(req, res) {
   // Good / Better / Best options from the lights text bot (lib/lightsOptions.js): same page, their 3 pictures to pick from.
   const lo = !row && !lqInfo && !bq && okTok
     ? (await db.from('app_state').select('key, value').like('key', 'lo:%').eq('value->>token', token).maybeSingle()).data : null;
-  const loLead = lo ? (await db.from('app_state').select('value').eq('key', `lights-live:${lo.key.slice(3)}`).maybeSingle()).data?.value?.lead || {} : null;
+  const loLead = lo ? (await db.from('app_state').select('value').eq('key', `lights-live:${lo.key.slice(3)}`).maybeSingle()).data?.value?.lead || lo.value.lead || {} : null; // lo.value.lead = name + street saved by the Desk connector for leads the bot never texted
   if (bq?.value?.off) return res.status(404).send('<!doctype html><meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:40px;text-align:center">This link is no longer active.</p>');
   if ((!row || row.value?.off) && !lqInfo && !bq && !(lo && lo.value.status === 'ready')) return res.status(404).send('<!doctype html><meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;padding:40px;text-align:center">This link is no longer active.</p>');
   const e = row ? row.value : lo ? { client: loLead.first || '', address: loLead.houseAddr || '', has: {}, lines: [] } : bq ? { client: bq.value.client || '', address: '', has: {}, lines: [] } : { client: lqInfo.q.client || lqInfo.q.clientInfo?.name || '', address: lqInfo.q.clientInfo?.address || '', has: {}, lines: [] };
