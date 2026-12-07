@@ -1313,7 +1313,7 @@ async function handleEstimatePage(req, res) {
             <ul class="hje-perks">${perks.map(([i, t, d]) => `<li><span>${i}</span><div><b>${escHtml(t)}</b><small>${d}</small></div></li>`).join('')}</ul>
             <p class="hje-kicker">No ladders. No tangled boxes. No January chore 🎅</p>
             <p class="hje-eyebrow" style="margin-top:16px!important">What happens next</p>
-            <ol class="hje-next"><li><b>Tap accept below</b></li><li><b>We schedule a time to measure</b></li><li><b>You get your exact price</b></li></ol>`
+            <ol class="hje-next"><li><b>Tap accept below</b> to send Jude a text saying you accept</li><li><b>We&#8217;ll schedule a time to meet with you</b></li><li><b>You get an exact price</b> based on measurements</li></ol>`
     : `<p class="hje-eyebrow" style="margin-top:14px!important">What we&#8217;d light</p>
             <ul class="hje-inc">${inc.map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>`}
             ${priced ? '<p class="hje-rough">From a photo, so it could be off a little. Jude confirms your exact price in person.</p>' : '<p class="hje-rough">Does this look like what you want? Once it does, we&#8217;ll send your price.</p>'}
