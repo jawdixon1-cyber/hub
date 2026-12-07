@@ -855,6 +855,8 @@ const LQ_STEP_CSS = `    #quote .hje-yrs{display:grid;grid-template-columns:repe
     #quote .hje-stepbar button.done{opacity:.9}
     #quote .hje-stepbar button.locked{opacity:.3;cursor:not-allowed}
     @media (max-width:520px){#quote .hje-stepbar{gap:4px}#quote .hje-stepbar button{font-size:11px;gap:3px;padding:8px 1px}#quote .hje-stepbar i{width:17px;height:17px;font-size:10px}}
+    #quote a.hje-yesbtn,#quote a.hje-txtbtn,#quote a.hje-onone{box-sizing:border-box;text-align:center;text-decoration:none}#quote a.hje-onone{text-decoration:underline}
+    #quote .hje-txtbtn{display:block;width:100%;margin:10px 0 0;padding:13px;border:1px solid rgba(255,255,255,.35);border-radius:12px;color:inherit;font:700 16px Poppins,system-ui,sans-serif}
     #quote .hje-next{display:block;width:100%;margin:20px 0 0!important;padding:15px!important;border:0;cursor:pointer;font-size:17px}
     #quote .hje-terms{list-style:none;padding:0;margin:18px auto 0!important;max-width:460px;text-align:left;display:flex;flex-direction:column;gap:8px;padding-top:18px;border-top:1px solid rgba(255,255,255,.1)}
     #quote .hje-terms li{font-size:13.5px;line-height:1.45;color:#f6f3ee;opacity:.9}
@@ -1295,6 +1297,9 @@ async function handleEstimatePage(req, res) {
       ['🛡️', 'Fully insured ($1M)', 'Rest assured. Your home is covered and none of the risk is on you'],
       ['🛋️', 'You do nothing', 'Seriously. Sit back and enjoy the best house on the block'],
     ];
+    // Their answer is a text to Jude: each button opens their Messages app with it written for them.
+    const who = [loLead.first ? `it\u2019s ${loLead.first}` : '', street ? `at ${street}` : ''].filter(Boolean).join(' ');
+    const smsTo = (t) => escHtml(`sms:+18039027447?&body=${encodeURIComponent(`Hey Jude${who ? `, ${who}` : ''}. ${t}`)}`);
     const msg = priced
       ? { yes: 'Got it! Jude will text you to set up a time.', none: 'No problem! Jude will text you to talk it over.' }
       : { yes: 'Awesome! Jude is putting your price together.', change: 'No problem! Jude will text you to see what to change.' };
@@ -1308,18 +1313,20 @@ async function handleEstimatePage(req, res) {
             <ul class="hje-perks">${perks.map(([i, t, d]) => `<li><span>${i}</span><div><b>${escHtml(t)}</b><small>${d}</small></div></li>`).join('')}</ul>
             <p class="hje-kicker">No ladders. No tangled boxes. No January chore 🎅</p>
             <p class="hje-eyebrow" style="margin-top:16px!important">What happens next</p>
-            <ol class="hje-next"><li><b>Tap the button below</b></li><li><b>Jude comes out and measures</b> so you get your exact price</li><li><b>We pick your install day</b> and your January takedown day</li></ol>`
+            <ol class="hje-next"><li><b>Text Jude</b> with a button below</li><li><b>You two pick a time to meet</b></li><li><b>Jude measures your home</b> and gets you an exact price</li></ol>`
     : `<p class="hje-eyebrow" style="margin-top:14px!important">What we&#8217;d light</p>
             <ul class="hje-inc">${inc.map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>`}
             ${priced ? '<p class="hje-rough">From a photo, so it could be off a little. Jude confirms your exact price in person.</p>' : '<p class="hje-rough">Does this look like what you want? Once it does, we&#8217;ll send your price.</p>'}
             <div class="hje-done" id="hje-done"${tapped ? '' : ' hidden'}>${escHtml(msg[tapped] || '')}</div>
             ${priced
-    ? `<button type="button" class="hje-yesbtn" data-f="pick" data-k="yes">Sounds good, let&#8217;s set a time 👍</button>
-            <button type="button" class="hje-onone" data-f="pick" data-k="none">That&#8217;s more than I wanted to spend</button>`
+    ? `<a class="hje-yesbtn" href="${smsTo('The estimate looks good. Let\u2019s set a time to meet.')}">Looks good, let&#8217;s set a time 👍</a>
+            <a class="hje-txtbtn" href="${smsTo('I\u2019d like to change what gets lit: ')}">I want to change something ✏️</a>
+            <a class="hje-onone" href="${smsTo('I\u2019m going to pass for now. ')}">Not for me right now</a>
+            <p class="hje-rough" style="margin-top:10px!important">Each button opens a text to Jude. Just hit send.</p>`
     : `<button type="button" class="hje-yesbtn" data-f="design" data-k="yes">Yes, that&#8217;s it 👍</button>
             <button type="button" class="hje-onone" data-f="design" data-k="change">I want to change something</button>`}
           </div></div>
-          <p class="hje-small" style="margin-top:10px">Hey Jude&#8217;s Christmas Lights · (803) 843-0699</p>`;
+          <p class="hje-small" style="margin-top:10px">Hey Jude&#8217;s Christmas Lights · (803) 902-7447</p>`;
     const css = `#quote .hje-inc{margin:6px 0 0;padding-left:20px;line-height:1.6}#quote .hje-inc li{margin:2px 0}
     #quote .hje-perks{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:left}
     #quote .hje-perks li{display:flex;gap:10px;align-items:flex-start;margin:0;padding:12px;border-radius:14px;background:rgba(255,255,255,.06)}
