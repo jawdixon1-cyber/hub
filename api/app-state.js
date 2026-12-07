@@ -898,6 +898,7 @@ async function handleEstimatePage(req, res) {
   const lq = !row && okTok
     ? (await db.from('app_state').select('key, value, updated_at').like('key', 'lq-meta:%').eq('value->>presentToken', token).maybeSingle()).data : null;
   let lqInfo = null;
+  let loIncl = ''; // the rough-estimate page's own "All of this is included" section (takes Meet Jude's place)
   if (lq) {
     const lqId = lq.key.slice('lq-meta:'.length);
     const [{ data: baR }, { data: pv }, { data: st }] = await Promise.all([
@@ -1295,6 +1296,25 @@ async function handleEstimatePage(req, res) {
       ['⏲️', 'Automatic timer', 'On at dusk, by itself'],
       ['🛡️', 'Fully insured', 'You&#8217;re covered. If anything happens, it&#8217;s on us, not you'],
     ];
+    loIncl = `<!-- INCLUDED (Hub) -->
+  <section style="padding-top:10px">
+    <div class="wrap">
+      <div class="sec-head rv"><h2>All of this is included.</h2></div>
+      <ul class="hje-inc2">${perks.map(([ic, t, d]) => `<li><span>${ic}</span><div><b>${escHtml(t)}</b><small>${d}</small></div></li>`).join('')}</ul>
+      <p class="hje-inc2k">You do nothing. We do all of it 🎅</p>
+    </div>
+  </section>
+  <style>
+    .hje-inc2{list-style:none;margin:0 auto;padding:0;max-width:860px;display:grid;grid-template-columns:1fr 1fr;gap:12px;text-align:left}
+    .hje-inc2 li{display:flex;gap:12px;align-items:flex-start;margin:0;padding:14px;border-radius:16px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08)}
+    .hje-inc2 li::before,.hje-inc2 li::after{display:none!important}
+    .hje-inc2 li>span{font-size:24px;line-height:1}
+    .hje-inc2 b{display:block;font-size:16px;line-height:1.25;color:#fff}
+    .hje-inc2 small{display:block;font-size:13.5px;opacity:.78;margin-top:3px;line-height:1.4;color:#fff}
+    .hje-inc2k{text-align:center;font-weight:800;font-size:17px;margin:18px 0 0;color:#fff}
+    @media (max-width:640px){.hje-inc2{grid-template-columns:1fr}}
+  </style>
+`;
     // Their answer is a text to Jude: each button opens their Messages app with it written for them.
     const who = [loLead.first ? `it\u2019s ${loLead.first}` : '', street ? `at ${street}` : ''].filter(Boolean).join(' ');
     const smsTo = (t) => escHtml(`sms:+18039027447?&body=${encodeURIComponent(`Hey Jude${who ? `, ${who}` : ''}. ${t}`)}`);
@@ -1447,6 +1467,13 @@ async function handleEstimatePage(req, res) {
     // 5. FAQ: they already have a price, so "it depends" becomes "why a range"
     .replace(/<details><summary>How much does it cost\?<\/summary><p>[\s\S]*?<\/p><\/details>/, '<details open><summary>Why a range and not one price?</summary><p>We measured your roofline from a photo, so for now it&#8217;s a range. At your free design consultation we measure your roof, show you samples and a detailed mockup, and give you one exact price for everything: lights, install, maintenance, takedown and storage. Multi-year plans save 5&#8211;10%.</p></details>');
   html = reorderEstimateSections(html);
+  // Rough-estimate page, selling over the phone (Jude 12-07): no "How it works" 3-step section,
+  // and Meet Jude gives its spot to "All of this is included". Left alone if the site's markers change.
+  if (lo) {
+    const cut = (h, from, to, put = '') => { const a0 = h.indexOf(from); const b0 = a0 < 0 ? -1 : h.indexOf(to, a0); return a0 >= 0 && b0 > a0 ? h.slice(0, a0) + put + h.slice(b0) : h; };
+    html = cut(html, '<!-- 3. THE HOOK', '<!-- 2b. PROOF');
+    if (loIncl) html = cut(html, '<!-- 7b. MEET JUDE', '<!-- 9. FAQ', loIncl);
+  }
   // Options page: no "We light more than rooflines" chips, no multi-year plans (Jude 12-06).
   if (lo) html = html.replace(/<section style="padding:10px 0 0">\s*<div class="wrap">\s*<div class="more rv">[\s\S]*?<\/section>/, '')
     .replace(/<!-- 8\. LOCK YOUR PRICE -->\s*<section>[\s\S]*?<\/section>/, '');
