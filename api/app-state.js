@@ -478,8 +478,8 @@ function reorderEstimateSections(html) {
     @media (max-width:700px){.hje-jobs{grid-template-columns:1fr}}
   </style>
 `;
-  void more; // "We light more than rooflines" chips: cut (11-25)
-  return html.slice(0, at[0]) + [proof, jobs, contrast, hook, close, meet, plans, faq].join('\n') + html.slice(at[at.length - 1]);
+  void more; void close; // "We light more than rooflines" chips: cut (11-25). 3-step plan / mockup / real-house section: cut (12-07, selling over the phone)
+  return html.slice(0, at[0]) + [proof, jobs, contrast, hook, meet, plans, faq].join('\n') + html.slice(at[at.length - 1]);
 }
 // ── /range/<token>: a client's rough price range (Qualifications). They tap whether it works →
 // qual:<requestId>.answer (yes = qualified). Opens are counted in .views. No login.
