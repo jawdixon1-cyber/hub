@@ -1467,6 +1467,17 @@ async function handleEstimatePage(req, res) {
     // 5. FAQ: they already have a price, so "it depends" becomes "why a range"
     .replace(/<details><summary>How much does it cost\?<\/summary><p>[\s\S]*?<\/p><\/details>/, '<details open><summary>Why a range and not one price?</summary><p>We measured your roofline from a photo, so for now it&#8217;s a range. At your free design consultation we measure your roof, show you samples and a detailed mockup, and give you one exact price for everything: lights, install, maintenance, takedown and storage. Multi-year plans save 5&#8211;10%.</p></details>');
   html = reorderEstimateSections(html);
+  // Christmas-lights reviews from Google (Jude picked these three, 12-07) in place of the site's lawn-care ones.
+  {
+    const revs = [
+      ['Jude and his crew were very quick and easy to work with. They were professional and the house looks amazing!', 'M.J. Sharifi'],
+      ['Jude did an amazing job with our Christmas lights! Highly recommend!', 'Trish Sexton'],
+      ['Jude did an amazing job on our Christmas lights from start to finish and a great price. Good ambitious and polite young man', 'Matthew Sy'],
+    ];
+    html = html.replace(/<div class="revs">[\s\S]*?<\/div>(\s*)<div class="center rv">/, (_, sp) => `<div class="revs">
+        ${revs.map(([t, w]) => `<div class="rev rv"><div class="s">★★★★★</div><p>&#8220;${escHtml(t)}&#8221;</p><div class="who">${escHtml(w)}</div></div>`).join('\n        ')}
+      </div>${sp}<div class="center rv">`);
+  }
   // Rough-estimate page, selling over the phone (Jude 12-07): no "How it works" 3-step section,
   // and Meet Jude gives its spot to "All of this is included". Left alone if the site's markers change.
   if (lo) {
